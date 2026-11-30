@@ -14,12 +14,14 @@ extension HealthKitClient {
       if case .string(let value) = data[key] { return value }; return nil
     }
     let calendar = Calendar.current
-    var days = Dictionary([DailyHealthMetrics]().map { (calendar.startOfDay(for: $0.date), $0) }, uniquingKeysWith: { _, latest in latest })
-    var sessions = Dictionary([WorkoutRecord]().map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+    var days: [Date: DailyHealthMetrics] = [:]
+    var sessions: [String: WorkoutRecord] = [:]
     for record in records {
       let d = record.data
       if record.kind == "daily" {
-        let date = calendar.startOfDay(for: record.observedAt)
+        let parts = (string(d, "date") ?? "").split(separator: "-").compactMap { Int($0) }
+        let sourceDay = parts.count == 3 ? calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) : nil
+        let date = sourceDay ?? calendar.startOfDay(for: record.observedAt)
         if days[date] == nil {
           days[date] = DailyHealthMetrics(date: date, sleepMinutes: number(d,"sleepMinutes"), steps: number(d,"steps"),
             exerciseMinutes: number(d,"exerciseMinutes"), standMinutes: number(d,"standMinutes"), activeEnergyKcal: number(d,"activeEnergyKcal"),

@@ -2,6 +2,16 @@ import XCTest
 @testable import Robur
 
 final class AccountSyncTests: XCTestCase {
+  func testTabletReadingsFillFromAccountWithoutOverwritingLocalMeasurements() {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let local = DailyHealthMetrics(date: date, steps: 1200)
+    let shared = DailyHealthMetrics(date: date, sleepMinutes: 480, steps: 9000, hrv: 55)
+    let combined = local.fillingMissing(from: shared)
+    XCTAssertEqual(combined.steps, 1200)
+    XCTAssertEqual(combined.sleepMinutes, 480)
+    XCTAssertEqual(combined.hrv, 55)
+    XCTAssertNil(combined.weightKg)
+  }
   func testRapidHistoryChangesCoalesceToLatestWithoutConcurrentImports() {
     var queue = HistoryRequestQueue()
     XCTAssertTrue(queue.begin(.quarter))

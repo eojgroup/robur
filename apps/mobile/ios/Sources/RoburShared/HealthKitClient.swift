@@ -26,7 +26,7 @@ final class HealthKitClient: ObservableObject {
   }
   private func rebuildAccountDays() {
     var records = Dictionary(accountDays.map { ($0.date, $0) }, uniquingKeysWith: { _, value in value })
-    for record in localDailyMetrics { records[record.date] = record }
+    for record in localDailyMetrics { records[record.date] = records[record.date].map { record.fillingMissing(from: $0) } ?? record }
     let combined = records.values.sorted { $0.date < $1.date }
     if dailyMetrics != combined { dailyMetrics = combined }
   }

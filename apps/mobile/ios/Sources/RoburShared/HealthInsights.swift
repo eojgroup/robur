@@ -31,6 +31,17 @@ struct DailyHealthMetrics: Identifiable, Hashable, Sendable {
   var heightCm: Double? = nil
 }
 
+extension DailyHealthMetrics {
+  func fillingMissing(from shared: DailyHealthMetrics) -> DailyHealthMetrics {
+    var merged = self
+    let fields: [WritableKeyPath<DailyHealthMetrics, Double?>] = [\.sleepMinutes, \.steps, \.exerciseMinutes, \.standMinutes,
+      \.activeEnergyKcal, \.restingHR, \.hrv, \.vo2Max, \.weightKg, \.respiratoryRate, \.oxygenSaturation,
+      \.bodyFatPercent, \.bmi, \.heightCm]
+    for key in fields where merged[keyPath: key] == nil { merged[keyPath: key] = shared[keyPath: key] }
+    return merged
+  }
+}
+
 struct HealthProfile: Equatable {
   var age: Int? = nil
   var biologicalSex: String? = nil
