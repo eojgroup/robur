@@ -36,7 +36,7 @@ struct AnalyticsExplorerView: View {
   private var effectiveScale: AnalyticsScale { scale == .raw && !rawAllowed ? .percent : scale }
   private var grain: Calendar.Component? {
     let count = calendar.dateComponents([.day], from: lowerBound, to: Date()).day ?? 0
-    return count > 1800 ? .month : count > 400 ? .weekOfYear : nil
+    return count > 1800 ? .month : count > 180 ? .weekOfYear : nil
   }
   private var plotted: [AnalyticsPlotPoint] { chartData.points }
   private var plottedScores: [AnalyticsScorePlot] { chartData.scores }
@@ -62,6 +62,7 @@ struct AnalyticsExplorerView: View {
             }
             if mode != .relationship { Toggle("Highlight notable periods", isOn: $showHighlights).font(.subheadline) }
           }.roburCard()
+          TrainingReportView()
           inspector
           if !visibleHighlights.isEmpty { highlightsList }
           HealthOverviewView(compactOnly: true)
@@ -113,10 +114,6 @@ struct AnalyticsExplorerView: View {
           ForEach(chartPoints) { point in
             LineMark(x: .value("Date", point.date), y: .value("Value", point.value), series: .value("Segment", "\(point.metric.rawValue)-\(point.segment)"))
               .foregroundStyle(by: .value("Metric", point.metric.title))
-            if chartPoints.count < 500 {
-              PointMark(x: .value("Date", point.date), y: .value("Value", point.value))
-                .foregroundStyle(by: .value("Metric", point.metric.title)).symbolSize(12)
-            }
           }
           if let selected { RuleMark(x: .value("Selected", selected)).foregroundStyle(.secondary) }
         }.chartForegroundStyleScale(domain: chosen.map(\.title), range: chosen.map { MetricColors.color($0.rawValue) })
@@ -150,6 +147,8 @@ struct AnalyticsExplorerView: View {
             BarMark(x: .value("Date", point.date, unit: grain ?? .day), y: .value("Points", part.value))
               .foregroundStyle(by: .value("Component", part.title))
           }
+        }
+        ForEach(plottedScores) { point in
           LineMark(x: .value("Date", point.date), y: .value("Overall", point.score)).foregroundStyle(RoburStyle.ink).lineStyle(StrokeStyle(lineWidth: 1.5))
         }
         if let selected { RuleMark(x: .value("Selected", selected)).foregroundStyle(.secondary) }
@@ -172,7 +171,7 @@ struct AnalyticsExplorerView: View {
       metricPicker("Metric A", selection: $metricA)
       metricPicker("Metric B", selection: $metricB)
       Picker("Compare B", selection: $lag) { Text("Same day").tag(0); Text("1 day later").tag(1); Text("3 days later").tag(3); Text("7 days later").tag(7) }
-      if let r = chartData.correlation { Text("r = \(r.formatted(.number.precision(.fractionLength(2)))) · \(pairs.count) paired dates").font(.headline).monospacedDigit() }
+      if let r = chartData.correlation { Text("r = \(r.formatted(.number.precision(.fractionLength(2)))) · \(chartData.pairCount) paired dates").font(.headline).monospacedDigit() }
       else { Text("Correlation needs 14 paired dates with variation in both measures.").font(.caption).foregroundStyle(.secondary) }
       Chart(pairs) { pair in
         PointMark(x: .value(metricA.title, pair.x), y: .value(metricB.title, pair.y)).foregroundStyle(MetricColors.color(metricB.rawValue).opacity(0.75))

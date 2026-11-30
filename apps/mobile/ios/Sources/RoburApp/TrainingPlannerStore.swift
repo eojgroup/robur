@@ -525,7 +525,7 @@ final class TrainingPlannerStore: ObservableObject {
   }
 
   private func merge(_ synced: [PlanEntry], baseline: [PlanEntry]) {
-    let previous = Dictionary(uniqueKeysWithValues: baseline.map { ($0.id, $0) })
+    let previous = Dictionary(baseline.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
     var next = archive
     for result in synced {
       guard let old = previous[result.id], let index = next.entries.firstIndex(where: { $0.id == result.id }) else { continue }
@@ -565,6 +565,31 @@ final class TrainingPlannerStore: ObservableObject {
       let error = lastError
       if commit(next) { lastError = error }
     }
+  }
+
+  @discardableResult
+  func applyAccountEvent(_ event: AccountEvent) async throws -> Bool {
+    guard let id = UUID(uuidString: event.id) else { return false }
+    var next = archive
+    if event.deleted {
+      // Keep externally linked cleanup in the normal retryable deletion path.
+      if entries.contains(where: { $0.id == id }) { await removeSession(id: id) }
+      return !entries.contains(where: { $0.id == id })
+    }
+    let decoder = HealthSyncBatch.decoder()
+    let plan = try decoder.decode(AccountPlan.self, from: JSONEncoder().encode(event.data))
+    if let index = next.entries.firstIndex(where: { $0.id == id }) {
+      next.entries[index].activity = plan.activity; next.entries[index].startDate = plan.startDate
+      next.entries[index].durationMinutes = plan.durationMinutes; next.entries[index].muscles = plan.muscles
+      next.entries[index].state = plan.state
+      next.entries[index].calendarSyncPending = true; next.entries[index].reminderSyncPending = true
+    } else {
+      var entry = PlanEntry(activity: plan.activity, startDate: plan.startDate, durationMinutes: plan.durationMinutes, muscles: plan.muscles, state: plan.state)
+      entry.id = id; next.entries.append(entry)
+    }
+    guard next.entries.allSatisfy(\.isValid), commit(next) else { return false }
+    scheduleSync()
+    return true
   }
 
   private func apply(_ saved: Archive) {

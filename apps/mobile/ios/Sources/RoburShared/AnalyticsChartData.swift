@@ -23,6 +23,7 @@ struct AnalyticsChartData: Sendable {
   var scores: [AnalyticsScorePlot] = []
   var pairs: [AnalyticsPair] = []
   var correlation: Double? = nil
+  var pairCount = 0
 }
 
 extension TrainingAnalysisWorker {
@@ -33,11 +34,14 @@ extension TrainingAnalysisWorker {
               calendar: Calendar = .current) throws -> AnalyticsChartData {
     try Task.checkCancellation()
     var result = AnalyticsChartData()
+    // Bound Swift Charts geometry even for decades of imported history. Full daily
+    // observations remain available to the inspector and relationship statistics.
+    let plottedGrain: Calendar.Component? = grain ?? (history.count > 180 ? .weekOfYear : nil)
     for metric in metrics {
       try Task.checkCancellation()
       let values = MetricAnalytics.compare(series[metric] ?? [], scale: scale, calendar: calendar).filter { $0.date >= start }
       var grouped: [AnalyticsReading] = []
-      if let grain {
+      if let grain = plottedGrain {
         let buckets = Dictionary(grouping: values) { calendar.dateInterval(of: grain, for: $0.date)?.start ?? $0.date }
         for date in buckets.keys.sorted() {
           let bucket = buckets[date]!
@@ -45,15 +49,18 @@ extension TrainingAnalysisWorker {
         }
       } else { grouped = values.map { .init(date: $0.date, value: $0.value) } }
       var segment = 0, previous: Date?
-      let maxGap = grain == .month ? 40 : grain == .weekOfYear ? 9 : 2
-      for point in grouped {
+      let maxGap = plottedGrain == .month ? 40 : plottedGrain == .weekOfYear ? 9 : 2
+      let strideSize = max(1, Int(ceil(Double(grouped.count) / 240)))
+      for (index, point) in grouped.enumerated() where index % strideSize == 0 || index == grouped.count - 1 {
+        try Task.checkCancellation()
         if let previous, (calendar.dateComponents([.day], from: previous, to: point.date).day ?? 0) > maxGap { segment += 1 }
         result.points.append(.init(metric: metric, date: point.date, value: point.value, segment: segment))
         previous = point.date
       }
     }
     let eligible = history.filter { $0.date >= start && (fitness ? $0.fitness : $0.recovery) != nil }
-    let buckets = Dictionary(grouping: eligible) { point in grain.flatMap { calendar.dateInterval(of: $0, for: point.date)?.start } ?? point.date }
+    let scoreGrain: Calendar.Component? = eligible.count > 1800 ? .month : plottedGrain
+    let buckets = Dictionary(grouping: eligible) { point in scoreGrain.flatMap { calendar.dateInterval(of: $0, for: point.date)?.start } ?? point.date }
     result.scores = buckets.keys.sorted().map { date in
       let bucket = buckets[date]!, count = Double(bucket.count)
       var values: [String: Double] = [:], total = 0.0
@@ -65,7 +72,10 @@ extension TrainingAnalysisWorker {
         parts: values.keys.sorted().map { AnalyticsContribution(title: $0, value: values[$0]! / count) })
     }
     result.pairs = MetricAnalytics.paired(series[x] ?? [], series[y] ?? [], lagDays: lag, calendar: calendar).filter { $0.date >= start }
+    result.pairCount = result.pairs.count
     result.correlation = MetricAnalytics.correlation(result.pairs)
+    let pairStride = max(1, Int(ceil(Double(result.pairs.count) / 400)))
+    result.pairs = result.pairs.enumerated().compactMap { $0.offset % pairStride == 0 ? $0.element : nil }
     try Task.checkCancellation()
     return result
   }

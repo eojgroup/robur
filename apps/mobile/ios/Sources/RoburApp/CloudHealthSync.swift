@@ -7,6 +7,7 @@ private struct HealthSyncConnection: Codable {
   let deviceToken: String
   let sourceDeviceId: String
   let userId: String
+  var provider: String? = nil
 }
 
 private enum HealthSyncKeychain {
@@ -48,9 +49,10 @@ private final class HealthSyncRedirectPolicy: NSObject, URLSessionTaskDelegate {
 }
 
 enum CloudHealthSyncError: LocalizedError {
-  case endpoint, connection, consent, unavailable(Int), keychain, history, deploymentPaused
+  case accountMismatch, endpoint, connection, consent, unavailable(Int), keychain, history, deploymentPaused
   var errorDescription: String? {
     switch self {
+    case .accountMismatch: return "This device’s training data is linked to another Google account. Sign in with that account to avoid mixing private records."
     case .endpoint: return "Enter the HTTPS origin of your Robur dashboard, without a path, password or query."
     case .connection: return "Connect this device with a new code from your web dashboard."
     case .consent: return "Cloud consent is paused or changed. Review the upload choices before resuming."
@@ -83,6 +85,19 @@ final class CloudHealthSync: ObservableObject {
   @Published private(set) var workoutReviews = false
   private var connection: HealthSyncConnection?
   private var uploadTask: Task<Void, Never>?
+  @Published var automaticHealthSync = UserDefaults.standard.bool(forKey: "RoburAutomaticHealthSync") {
+    didSet { UserDefaults.standard.set(automaticHealthSync, forKey: "RoburAutomaticHealthSync") }
+  }
+  private var lastUploadedHealthRevision: Date?
+  private var lastAutomaticUpload: Date?
+  @Published private(set) var accountHealth: CloudHealthDashboard?
+  @Published private(set) var accountProvider = "Google"
+  @Published private(set) var accountID: String?
+  @Published private(set) var syncingAccount = false
+  @Published private(set) var accountStatus = "Sign in to sync training across your devices."
+  private var eventArchive = AccountEventArchive()
+  private var eventArchiveReadable = true
+  private let eventURL = URL.applicationSupportDirectory.appending(path: "Robur/account-events.json")
   private let session: URLSession
 
   init() {
@@ -91,6 +106,10 @@ final class CloudHealthSync: ObservableObject {
     configuration.timeoutIntervalForRequest = 45
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     session = URLSession(configuration: configuration, delegate: HealthSyncRedirectPolicy(), delegateQueue: nil)
+    do {
+      eventArchive = try JSONDecoder().decode(AccountEventArchive.self, from: Data(contentsOf: eventURL))
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile { }
+    catch { eventArchiveReadable = false; self.error = "The offline sync queue could not be read. Its file has been preserved." }
     guard Self.deploymentEnabled else {
       status = CloudHealthSyncError.deploymentPaused.localizedDescription
       return
@@ -98,7 +117,7 @@ final class CloudHealthSync: ObservableObject {
     do {
       if let data = try HealthSyncKeychain.read() {
         let saved = try JSONDecoder().decode(HealthSyncConnection.self, from: data)
-        connection = saved; serverOrigin = saved.origin.absoluteString; connected = true
+        connection = saved; accountProvider = saved.provider ?? "Google"; accountID = saved.userId; serverOrigin = saved.origin.absoluteString; connected = true
         // Reopening the app never silently resumes an upload.
         status = "Connected. Review consent and upload manually when ready."
       }
@@ -125,11 +144,40 @@ final class CloudHealthSync: ObservableObject {
       let response = try await request(origin: origin, path: "/api/pairings/redeem", method: "POST", body: body)
       struct Pairing: Decodable { let deviceToken: String; let userId: String }
       let pairing = try JSONDecoder().decode(Pairing.self, from: response)
+      guard eventArchive.owner.isEmpty || eventArchive.owner == pairing.userId else { throw CloudHealthSyncError.accountMismatch }
       let saved = HealthSyncConnection(origin: origin, deviceToken: pairing.deviceToken, sourceDeviceId: sourceId, userId: pairing.userId)
       try HealthSyncKeychain.save(JSONEncoder().encode(saved))
-      connection = saved; connected = true
+      connection = saved; connected = true; accountProvider = "Google"; accountID = saved.userId
       try await consent(detailed: detailed, reviews: reviews)
       status = "Connected and consent saved. Choose Upload to share approved history."
+    } catch { self.error = error.localizedDescription }
+  }
+
+  func appleChallenge() async throws -> String {
+    let origin = try Self.origin(serverOrigin)
+    let data = try await request(origin: origin, path: "/api/auth/apple/challenge", method: "POST")
+    struct Challenge: Decodable { let nonce: String }
+    return try JSONDecoder().decode(Challenge.self, from: data).nonce
+  }
+  func connectApple(identityToken: Data, nonce: String, detailed: Bool, reviews: Bool) async {
+    guard !working else { return }
+    working = true; error = nil
+    defer { working = false }
+    do {
+      let origin = try Self.origin(serverOrigin), sourceId = UUID().uuidString
+      guard let token = String(data: identityToken, encoding: .utf8) else { throw CloudHealthSyncError.connection }
+      let linking = connection != nil
+      let body: [String: HealthSyncValue] = ["identityToken": .string(token), "nonce": .string(nonce), "platform": .string("native"),
+        "sourceDeviceId": .string(sourceId), "link": .bool(linking)]
+      let data = try await request(origin: origin, path: "/api/auth/apple/session", method: "POST", token: connection?.deviceToken, body: body)
+      struct Session: Decodable { let deviceToken: String; let userId: String }
+      let result = try JSONDecoder().decode(Session.self, from: data)
+      guard eventArchive.owner.isEmpty || eventArchive.owner == result.userId else { throw CloudHealthSyncError.accountMismatch }
+      let saved = HealthSyncConnection(origin: origin, deviceToken: result.deviceToken, sourceDeviceId: sourceId, userId: result.userId, provider: "Apple")
+      try HealthSyncKeychain.save(JSONEncoder().encode(saved))
+      connection = saved; connected = true; accountID = saved.userId; accountProvider = "Apple"
+      if !linking { try await consent(detailed: detailed, reviews: reviews) }
+      status = linking ? "Apple ID linked to your existing Robur account." : "Signed in with Apple. Training sync is connected."
     } catch { self.error = error.localizedDescription }
   }
 
@@ -168,7 +216,7 @@ final class CloudHealthSync: ObservableObject {
     uploadTask?.cancel(); enabled = false
     do {
       try HealthSyncKeychain.remove()
-      connection = nil; connected = false; lastUpload = nil
+      connection = nil; connected = false; accountHealth = nil; accountID = nil; lastUpload = nil
       status = "Disconnected on this device. Cloud records remain until you delete them in the web dashboard."
       error = nil
     } catch { self.error = error.localizedDescription }
@@ -206,9 +254,17 @@ final class CloudHealthSync: ObservableObject {
     uploadTask = Task { await upload(health: health, journal: journal) }
   }
 
+  func startAutomaticUpload(health: HealthKitClient, journal: WorkoutJournal) {
+    guard automaticHealthSync, health.lastUpdated != lastUploadedHealthRevision, enabled, !working, health.authorizationRequested, !health.isLoadingHistory,
+      health.historyError == nil, !health.healthUploadDays.isEmpty || !health.workouts.isEmpty,
+      lastAutomaticUpload.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+    lastAutomaticUpload = Date()
+    uploadTask = Task { await upload(health: health, journal: journal, fullHistory: false) }
+  }
+
   func cancelUpload() { uploadTask?.cancel() }
 
-  private func upload(health: HealthKitClient, journal: WorkoutJournal) async {
+  private func upload(health: HealthKitClient, journal: WorkoutJournal, fullHistory: Bool = true) async {
     guard let connection, enabled else { error = CloudHealthSyncError.connection.localizedDescription; return }
     working = true; uploading = true; error = nil; uploadedRecords = 0
     defer { working = false; uploading = false; uploadTask = nil }
@@ -221,12 +277,12 @@ final class CloudHealthSync: ObservableObject {
       let server = try JSONDecoder().decode(Status.self, from: data)
       guard let consent = server.consent, consent.enabled != false, consent.detailedSamples == detailedSamples,
         (consent.workoutReviews ?? false) == workoutReviews else { enabled = false; throw CloudHealthSyncError.consent }
-      status = "Reading all available approved Health history…"
+      status = fullHistory ? "Reading all available approved Health history…" : "Syncing recent approved Health summaries…"
       guard health.authorizationRequested else { throw CloudHealthSyncError.history }
-      await health.loadHistory(range: .all)
+      if fullHistory { await health.loadHistory(range: .all) }
       try Task.checkCancellation()
       guard health.historyError == nil, !health.isLoadingHistory else { throw CloudHealthSyncError.history }
-      if detailedSamples {
+      if detailedSamples && fullHistory {
         let ids = health.workouts.map(\.id)
         for (index, id) in ids.enumerated() {
           try Task.checkCancellation()
@@ -235,18 +291,19 @@ final class CloudHealthSync: ObservableObject {
         }
       }
       let defaults = UserDefaults.standard
-      let analysisRequest = TrainingAnalysisRequest(days: health.dailyMetrics, workouts: health.analyticsWorkouts,
+      let analysisRequest = TrainingAnalysisRequest(days: health.healthUploadDays, workouts: health.analyticsWorkouts.filter { $0.source != "Robur account" },
         annotations: journal.annotations, maxHR: defaults.object(forKey: "RoburMaxHeartRate") as? Double ?? 190,
         stepsGoal: defaults.object(forKey: "RoburStepsGoal") as? Double ?? 8000,
         exerciseGoal: defaults.object(forKey: "RoburExerciseGoal") as? Double ?? 30,
         historyStart: health.analyticsHistoryStart,
         fitnessReference: health.fitnessReference)
-      let workouts = health.workouts, readings = health.fitnessReadings
+      let cutoff = fullHistory ? Date.distantPast : Date().addingTimeInterval(-90 * 86_400)
+      let workouts = health.analyticsWorkouts.filter { $0.source != "Robur account" && $0.start >= cutoff }, readings = health.fitnessReadings.filter { $0.date >= cutoff }
       let analysis = try await TrainingAnalysisWorker.shared.make(analysisRequest).recoveryAnalysis
-      let records = try HealthSyncExport.make(days: analysisRequest.days, workouts: workouts,
+      let records = try await HealthExportWorker.shared.make(days: analysisRequest.days.filter { $0.date >= cutoff }, workouts: workouts,
         readings: readings, annotations: analysisRequest.annotations, analysis: analysis,
-        includeReviews: workoutReviews, includeDetails: detailedSamples)
-      let batches = try HealthSyncBatch.split(records, sourceDeviceId: connection.sourceDeviceId)
+        includeReviews: workoutReviews, includeDetails: detailedSamples && fullHistory)
+      let batches = try HealthSyncBatch.split(records.filter { $0.observedAt >= cutoff }, sourceDeviceId: connection.sourceDeviceId)
       for (index, batch) in batches.enumerated() {
         try Task.checkCancellation()
         guard enabled else { throw CloudHealthSyncError.consent }
@@ -255,10 +312,97 @@ final class CloudHealthSync: ObservableObject {
           encodedBody: HealthSyncBatch.encoder().encode(batch))
         uploadedRecords += batch.records.count
       }
+      lastUploadedHealthRevision = health.lastUpdated
       lastUpload = Date()
       status = "Uploaded \(uploadedRecords) records. Repeated uploads update existing records."
     } catch is CancellationError { status = "Upload cancelled. Completed batches remain saved; retrying will update them." }
     catch { self.error = error.localizedDescription }
+  }
+
+  private func accountValues(planner: TrainingPlannerStore, journal: WorkoutJournal) throws -> [String: (String, [String: HealthSyncValue])] {
+    func object<T: Encodable>(_ value: T) throws -> [String: HealthSyncValue] {
+      var data = try JSONDecoder().decode([String: HealthSyncValue].self, from: HealthSyncBatch.encoder().encode(value))
+      if case .array(let muscles) = data["muscles"] {
+        data["muscles"] = .array(muscles.sorted { String(describing: $0) < String(describing: $1) })
+      }
+      if case .object(var quick) = data["quickReview"], case .array(let focus) = quick["sportFocus"] {
+        quick["sportFocus"] = .array(focus.sorted { String(describing: $0) < String(describing: $1) }); data["quickReview"] = .object(quick)
+      }
+      return data
+    }
+    var values: [String: (String, [String: HealthSyncValue])] = [:]
+    for entry in planner.entries { values["plan:\(entry.id.uuidString)"] = ("plan", try object(AccountPlan(entry))) }
+    if workoutReviews {
+      for (id, review) in journal.annotations {
+        if let id = UUID(uuidString: id)?.uuidString { values["review:\(id)"] = ("review", try object(review)) }
+      }
+    }
+    return values
+  }
+  private func persistAccountQueue() throws {
+    guard eventArchiveReadable else { throw CloudHealthSyncError.history }
+    try FileManager.default.createDirectory(at: eventURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(eventArchive).write(to: eventURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+  func captureAccountChanges(planner: TrainingPlannerStore, journal: WorkoutJournal) {
+    guard let connection, eventArchiveReadable else { return }
+    do {
+      if eventArchive.owner != connection.userId { eventArchive = AccountEventArchive(owner: connection.userId) }
+      eventArchive.capture(try accountValues(planner: planner, journal: journal))
+      try persistAccountQueue()
+    } catch { self.error = error.localizedDescription }
+  }
+  func syncAccount(planner: TrainingPlannerStore, journal: WorkoutJournal) async {
+    guard let connection, !syncingAccount, eventArchiveReadable else { return }
+    syncingAccount = true
+    defer { syncingAccount = false }
+    do {
+      // Restore account-level choices without re-granting revoked Health consent.
+      struct Status: Decodable { struct Consent: Decodable { let workoutReviews: Bool; let detailedSamples: Bool }; let consent: Consent? }
+      let statusData = try await request(origin: connection.origin, path: "/api/health/status", token: connection.deviceToken)
+      let consent = try JSONDecoder().decode(Status.self, from: statusData).consent
+      guard self.connection?.deviceToken == connection.deviceToken else { return }
+      enabled = consent != nil
+      workoutReviews = consent?.workoutReviews ?? false; detailedSamples = consent?.detailedSamples ?? false
+      let healthData = try await request(origin: connection.origin, path: "/api/health/dashboard?days=365", token: connection.deviceToken)
+      guard self.connection?.deviceToken == connection.deviceToken else { return }
+      let dashboard = try HealthSyncBatch.decoder().decode(CloudHealthDashboard.self, from: healthData)
+      if accountHealth != dashboard { accountHealth = dashboard }
+      captureAccountChanges(planner: planner, journal: journal)
+      // Review uploads always respect the current account consent, including queued edits.
+      let pending = eventArchive.pending.values.filter { $0.kind != "review" || workoutReviews }
+      var received: [AccountEvent] = []
+      if pending.isEmpty {
+        let data = try await request(origin: connection.origin, path: "/api/account/events", token: connection.deviceToken)
+        received = try JSONDecoder().decode(AccountEventResponse.self, from: data).events
+      } else {
+        let items = Array(pending)
+        for offset in stride(from: 0, to: items.count, by: 200) {
+          let batch = Array(items[offset..<min(offset + 200, items.count)])
+          let data = try await request(origin: connection.origin, path: "/api/account/events", method: "POST", token: connection.deviceToken,
+            encodedBody: JSONEncoder().encode(AccountEventResponse(events: batch)))
+          guard self.connection?.deviceToken == connection.deviceToken else { return }
+          received = try JSONDecoder().decode(AccountEventResponse.self, from: data).events
+          eventArchive.acknowledge(batch); try persistAccountQueue()
+        }
+      }
+      guard self.connection?.deviceToken == connection.deviceToken else { return }
+      for event in received {
+        // Edits made while this request was running stay in the durable outbox.
+        guard eventArchive.pending[event.key] == nil else { continue }
+        if eventArchive.events[event.key] != event {
+          let applied: Bool
+          if event.kind == "plan" { applied = try await planner.applyAccountEvent(event) }
+          else { applied = try journal.applyAccountReview(event) }
+          guard applied else { throw CloudHealthSyncError.history }
+          eventArchive.events[event.key] = event
+        }
+      }
+      eventArchive.snapshots = try accountValues(planner: planner, journal: journal).mapValues { $0.1 }
+      try persistAccountQueue()
+      accountStatus = "Training synced · \(Date().formatted(date: .omitted, time: .shortened))"
+    } catch is CancellationError { }
+    catch { accountStatus = "Offline or sync unavailable. Saved edits will retry."; self.error = error.localizedDescription }
   }
 
   private func request(origin: URL, path: String, method: String = "GET", token: String? = nil,

@@ -203,3 +203,46 @@ access does not grant unauthenticated access to private Health routes.
 Cloud Run reserves some URL paths ending in `z`; external checks use
 `/api/status/live` and `/api/status/ready`. Legacy Kubernetes aliases remain.
 See [Google known issues](https://docs.cloud.google.com/run/docs/known-issues#reserved-url-paths).
+
+## Account sync and Apple sign-in (1.10)
+
+Training plans and optional workout reviews now use `/api/account/events` rather
+than the HealthKit upload API. Account edits have stable IDs, edit timestamps,
+a durable Apple-client outbox and deletion tombstones. Newer edits win; equal-time
+conflicts resolve deterministically. Linked Calendar/Reminders identifiers stay
+on their originating device. Other calendars' events never enter account sync.
+The web refreshes while visible and on focus; Apple clients retry every 30 seconds
+while foregrounded. This is foreground sync, not push/background delivery.
+
+The Account tab supports Google browser authentication and native Sign in with
+Apple. Link an Apple ID from the existing Google account before using Apple on a
+second device to keep one history. Accounts are never merged by matching email.
+Apple tokens are signature/audience/issuer/expiry/nonce verified; challenges are
+single-use and expire after ten minutes. Native credentials remain in Keychain.
+The Watch inherits its paired phone's account context and existing review sync.
+
+Health uploads retain separate consent. The optional automatic Health setting
+uploads recent summaries while foregrounded. Manual upload backfills all approved
+history and optional observations. Another Apple device can read the latest year
+of uploaded summaries without granting access to its own HealthKit store. Cloud
+summaries fill gaps in local records; they are never written into Apple Health.
+
+### Apple web configuration
+
+The release provisions the primary iOS App ID's Sign in with Apple capability and
+regenerates its distribution profile if needed. Web sign-in additionally requires
+an Apple Developer **Services ID**, grouped with `com.eojgroup.robur`:
+
+- Domain: `robur-health-ydne76eqcq-nw.a.run.app`
+- Return URL: `https://robur-health-ydne76eqcq-nw.a.run.app/auth/apple/callback`
+- Set production environment variable `APPLE_WEB_CLIENT_ID` to that Services ID.
+
+The cloud workflow forwards it to Terraform and the API. Until configured, the
+web hides the Apple button; Google remains available. Native Apple sign-in uses
+the bundle identifier and does not depend on the web Services ID. No Apple client
+secret is shipped to a browser or device. See [Apple's web configuration guide](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web).
+
+Validate Google and Apple on phone/tablet/web, explicit identity linking, offline
+plan edits/deletions, review consent changes, account deletion, and signed-out
+isolation. Device crashes require physical-device validation; no submitted Apple
+crash feedback was available on 30 November 2026.

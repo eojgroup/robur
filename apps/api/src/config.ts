@@ -6,6 +6,7 @@ export interface ApiConfig {
   healthkitIngestToken?: string;
   corsOrigin: string;
   googleWebClientId?: string;
+  appleWebClientId?: string;
   webRoot?: string;
 }
 
@@ -16,6 +17,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     healthkitIngestToken: readSecret(env.HEALTHKIT_INGEST_TOKEN, env.HEALTHKIT_INGEST_TOKEN_FILE),
     corsOrigin: env.CORS_ORIGIN ?? (env.NODE_ENV === "production" ? "" : "http://localhost:5173"),
     googleWebClientId: env.GOOGLE_WEB_CLIENT_ID,
+    appleWebClientId: env.APPLE_WEB_CLIENT_ID,
     webRoot: env.WEB_ROOT
   };
 }

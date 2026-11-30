@@ -1,3 +1,7 @@
+> Current deployment: Cloud Run + PostgreSQL 17 in `robur-505508`, London.
+> See [cloud deployment and account sync](cloud-health-deployment.md). The GKE
+> design below is retained as historical documentation and is not deployed.
+
 # Robur technical structure
 
 Robur is a monorepo for a native Apple HealthKit experience and a web dashboard.

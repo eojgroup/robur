@@ -189,6 +189,16 @@ identifiers.each do |identifier|
       capabilities_changed = true
     end
   end
+  if identifier == "com.eojgroup.robur"
+    capabilities = request_json(:get, "/v1/bundleIds/#{bundle_resource_id}/bundleIdCapabilities", token).fetch("data", [])
+    unless capabilities.any? { |item| item.dig("attributes", "capabilityType") == "APPLE_ID_AUTH" }
+      request_json(:post, "/v1/bundleIdCapabilities", token, body: {
+        data: { type: "bundleIdCapabilities", attributes: { capabilityType: "APPLE_ID_AUTH" },
+          relationships: { bundleId: { data: { type: "bundleIds", id: bundle_resource_id } } } }
+      })
+      capabilities_changed = true
+    end
+  end
   profile = active_profiles.find do |candidate|
     !capabilities_changed && candidate.dig("relationships", "bundleId", "data", "id") == bundle_resource_id &&
       active_profile?(candidate) &&

@@ -1,13 +1,17 @@
 import pg from "pg";
 import { randomBytes, randomInt } from "node:crypto";
-import { type HealthConsent, type HealthDashboard, type HealthRecord, type HealthRecordKind, type HealthSyncBatch } from "@robur/core";
+import { type AccountEvent, type HealthConsent, type HealthDashboard, type HealthRecord, type HealthRecordKind, type HealthSyncBatch } from "@robur/core";
 import { type Principal, tokenHash } from "./auth.js";
 import { containsDetailedSamples, containsWorkoutReviews, HttpError } from "./health-cloud.js";
 
+import { eventWins } from "./account-events.js";
 const { Pool } = pg;
 interface Pairing { code: string; expiresAt: string }
 interface PairedDevice { deviceToken: string; expiresAt: string; userId: string }
 export interface FitnessStore {
+  appleChallenge(): Promise<{nonce:string}>;
+  appleSession(subject:string,nonceHash:string,sourceId:string,deviceName:string,linkOwner?:string):Promise<PairedDevice>;
+  accountEvents(owner: string, events?: AccountEvent[]): Promise<AccountEvent[]>;
   ping(): Promise<void>;
   authenticateDevice(hash: string): Promise<Principal | null>;
   revokeDevice(owner: string, hash: string): Promise<void>;
@@ -35,6 +39,28 @@ function compactRecord(record: HealthRecord): HealthRecord {
 
 /** Explicit local/test adapter; production startup rejects a missing database URL. */
 export class InMemoryFitnessStore implements FitnessStore {
+  private readonly appleIdentities = new Map<string,string>();
+  private readonly challenges = new Map<string,number>();
+  async appleChallenge() {
+    for(const [key,expires] of this.challenges) if(expires<Date.now())this.challenges.delete(key);
+    const nonce=randomBytes(32).toString("base64url");this.challenges.set(tokenHash(nonce),Date.now()+600000);return {nonce};
+  }
+  async appleSession(subject:string,nonceHash:string,sourceId:string,_deviceName:string,linkOwner?:string) {
+    const expiry=this.challenges.get(nonceHash);if(!expiry||expiry<Date.now())throw new HttpError(401,"Apple sign-in challenge expired or already used.");
+    const existing=this.appleIdentities.get(subject);
+    if(existing&&linkOwner&&existing!==linkOwner)throw new HttpError(409,"This Apple ID is already linked to a different Robur account.");
+    this.challenges.delete(nonceHash);
+    const owner=existing??linkOwner??`apple:${subject}`;this.appleIdentities.set(subject,owner);
+    const deviceToken=`rbr_${randomBytes(32).toString("base64url")}`,expiresAt=deviceExpiry();
+    this.devices.set(tokenHash(deviceToken),{ownerId:owner,kind:sourceId==="apple-web"?"apple":"device",sourceDeviceId:sourceId,expiresAt});
+    return {deviceToken,expiresAt,userId:owner};
+  }
+  private readonly events = new Map<string, Map<string, AccountEvent>>();
+  async accountEvents(owner: string, incoming: AccountEvent[] = []) {
+    const events = this.events.get(owner) ?? new Map<string, AccountEvent>();
+    for (const event of incoming) { const key = `${event.kind}:${event.id}`; if(eventWins(event,events.get(key))) events.set(key,structuredClone(event)); }
+    this.events.set(owner,events); return [...events.values()];
+  }
   private readonly consents = new Map<string, HealthConsent>();
   private readonly data = new Map<string, Map<string, { record: HealthRecord; capturedAt: string }>>();
   private readonly pairings = new Map<string, { owner: string; expiresAt: string }>();
@@ -68,7 +94,8 @@ export class InMemoryFitnessStore implements FitnessStore {
   }
   async revokeConsent(owner: string) { this.consents.delete(owner); }
   async deleteHealthData(owner: string) {
-    this.consents.delete(owner); this.data.delete(owner); this.lastSync.delete(owner);
+    for(const [key,value] of this.appleIdentities)if(value===owner)this.appleIdentities.delete(key);
+    this.events.delete(owner); this.consents.delete(owner); this.data.delete(owner); this.lastSync.delete(owner);
     for (const [key, device] of this.devices) if (device.ownerId === owner) this.devices.delete(key);
     for (const [key, pairing] of this.pairings) if (pairing.owner === owner) this.pairings.delete(key);
   }
@@ -102,13 +129,58 @@ export class PostgresFitnessStore implements FitnessStore {
     this.pool = new Pool({ connectionString: databaseUrl, max: 4, idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000, statement_timeout: 20000 });
   }
+  async appleChallenge() {
+    const nonce=randomBytes(32).toString("base64url");
+    await this.pool.query("delete from auth_challenge where expires_at < now()");
+    await this.pool.query("insert into auth_challenge(nonce_hash,expires_at) values($1,now()+interval '10 minutes')",[tokenHash(nonce)]);
+    return {nonce};
+  }
+  async appleSession(subject:string,nonceHash:string,sourceId:string,deviceName:string,linkOwner?:string) {
+    const client=await this.pool.connect();
+    try {
+      await client.query("begin");
+      const challenge=await client.query("delete from auth_challenge where nonce_hash=$1 and expires_at>now() returning nonce_hash",[nonceHash]);
+      if(!challenge.rows.length)throw new HttpError(401,"Apple sign-in challenge expired or already used.");
+      // Serialize first sign-in/linking for one Apple subject, across all instances.
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))",[`apple:${subject}`]);
+      const identity=await client.query<{owner_id:string}>("select owner_id from account_identity where provider='apple' and subject=$1",[subject]);
+      const prior=identity.rows[0]?.owner_id;
+      if(prior&&linkOwner&&prior!==linkOwner)throw new HttpError(409,"This Apple ID is already linked to a different Robur account.");
+      const owner=prior??linkOwner??`apple:${subject}`;
+      await client.query("insert into health_account(owner_id) values($1) on conflict do nothing",[owner]);
+      await client.query("insert into account_identity(provider,subject,owner_id) values('apple',$1,$2) on conflict do nothing",[subject,owner]);
+      const deviceToken=`rbr_${randomBytes(32).toString("base64url")}`,expiresAt=deviceExpiry();
+      await client.query("insert into health_sync_device(token_hash,owner_id,source_device_id,device_name,expires_at) values($1,$2,$3,$4,$5)",[tokenHash(deviceToken),owner,sourceId,deviceName,expiresAt]);
+      await client.query("commit");return {deviceToken,expiresAt,userId:owner};
+    } catch(error) { await client.query("rollback");throw error; } finally { client.release(); }
+  }
+  async accountEvents(owner: string, incoming: AccountEvent[] = []) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("insert into health_account(owner_id) values($1) on conflict do nothing",[owner]);
+      // Serialize account edits and account deletion with the same row lock as Health ingestion.
+      await client.query("select owner_id from health_account where owner_id=$1 for update",[owner]);
+      for(const event of incoming) await client.query(`insert into account_event(owner_id,event_kind,event_id,edited_at,deleted,payload)
+        values($1,$2,$3,$4,$5,$6) on conflict(owner_id,event_kind,event_id) do update set
+        edited_at=excluded.edited_at,deleted=excluded.deleted,payload=excluded.payload
+        where excluded.edited_at > account_event.edited_at or
+        (excluded.edited_at = account_event.edited_at and (excluded.deleted::text,excluded.payload::text) > (account_event.deleted::text,account_event.payload::text))`,
+        [owner,event.kind,event.id,event.updatedAt,event.deleted,event.data]);
+      const result=await client.query<{event_kind:AccountEvent["kind"];event_id:string;edited_at:Date;deleted:boolean;payload:AccountEvent["data"]}>(
+        "select event_kind,event_id,edited_at,deleted,payload from account_event where owner_id=$1 order by event_kind,event_id limit 10001",[owner]);
+      if(result.rows.length>10000) throw new HttpError(409,"Account event limit reached. Contact support before syncing more events.");
+      await client.query("commit");
+      return result.rows.map(r=>({id:r.event_id,kind:r.event_kind,updatedAt:r.edited_at.toISOString(),deleted:r.deleted,data:r.payload}));
+    } catch(error) { await client.query("rollback"); throw error; } finally { client.release(); }
+  }
   async ping() { await this.pool.query("select 1"); }
   async close() { await this.pool.end(); }
   async authenticateDevice(hash: string): Promise<Principal | null> {
     const result = await this.pool.query<{ owner_id: string; source_device_id: string }>(
       "select owner_id, source_device_id from health_sync_device where token_hash = $1 and expires_at > now()", [hash]);
     const row = result.rows[0];
-    return row ? { ownerId: row.owner_id, sourceDeviceId: row.source_device_id, kind: "device" } : null;
+    return row ? { ownerId: row.owner_id, sourceDeviceId: row.source_device_id, kind: row.source_device_id === "apple-web" ? "apple" : "device" } : null;
   }
   async createPairing(owner: string): Promise<Pairing> {
     await this.pool.query("insert into health_account (owner_id) values ($1) on conflict do nothing", [owner]);

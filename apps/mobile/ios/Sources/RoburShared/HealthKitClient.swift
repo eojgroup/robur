@@ -13,15 +13,32 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var lastError: String?
 
   #if os(iOS)
-  @Published private(set) var workouts: [WorkoutRecord] = []
   @Published private(set) var analyticsWorkouts: [WorkoutRecord] = []
+  @Published private(set) var dailyMetrics: [DailyHealthMetrics] = []
+  @Published var accountWorkouts: [WorkoutRecord] = [] { didSet { rebuildAccountWorkouts() } }
+  @Published var accountDays: [DailyHealthMetrics] = [] { didSet { rebuildAccountDays() } }
+  var healthUploadDays: [DailyHealthMetrics] { localDailyMetrics }
+  private func rebuildAccountWorkouts() {
+    var records = Dictionary(accountWorkouts.map { ($0.id, $0) }, uniquingKeysWith: { _, value in value })
+    for record in localAnalyticsWorkouts { records[record.id] = record }
+    let combined = records.values.sorted { $0.start > $1.start }
+    if analyticsWorkouts != combined { analyticsWorkouts = combined }
+  }
+  private func rebuildAccountDays() {
+    var records = Dictionary(accountDays.map { ($0.date, $0) }, uniquingKeysWith: { _, value in value })
+    for record in localDailyMetrics { records[record.date] = record }
+    let combined = records.values.sorted { $0.date < $1.date }
+    if dailyMetrics != combined { dailyMetrics = combined }
+  }
+  @Published private(set) var workouts: [WorkoutRecord] = []
+  private var localAnalyticsWorkouts: [WorkoutRecord] = [] { didSet { rebuildAccountWorkouts() } }
   @Published private(set) var analyticsHistoryStart: Date?
   @Published private(set) var effortImportStatus: String?
   @Published private(set) var effortImportError: String?
   @Published private(set) var needsHealthAuthorizationReview = false
   private var effortCandidates: [String: [WorkoutEffortCandidate]] = [:]
   @Published private(set) var fitnessReadings: [FitnessReading] = []
-  @Published private(set) var dailyMetrics: [DailyHealthMetrics] = []
+  private var localDailyMetrics: [DailyHealthMetrics] = [] { didSet { rebuildAccountDays() } }
   @Published private(set) var profile = HealthProfile()
   @Published private(set) var fitnessReference = FitnessReference(value: nil, establishedAt: .distantFuture)
   @Published private(set) var workoutDetailsLoading: Set<String> = []
@@ -396,10 +413,10 @@ extension HealthKitClient {
                    previewDays: [DailyHealthMetrics] = [], previewProfile: HealthProfile = HealthProfile()) {
     self.init(defaults: defaults)
     workouts = previewWorkouts
-    analyticsWorkouts = previewWorkouts
+    localAnalyticsWorkouts = previewWorkouts
     analyticsHistoryStart = previewWorkouts.map(\.start).min()
     fitnessReadings = previewReadings
-    dailyMetrics = previewDays
+    localDailyMetrics = previewDays
     profile = previewProfile
   }
   #endif
@@ -452,7 +469,7 @@ extension HealthKitClient {
       effortImportError = effortResult.error
       analyticsHistoryStart = workoutStart
       fitnessReference = reference
-      analyticsWorkouts = imported.map { workout in
+      localAnalyticsWorkouts = imported.map { workout in
         let heartType = HKQuantityType.quantityType(forIdentifier: .heartRate)!
         let energyType = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned)!
         let info = Self.workoutPresentation(workout.workoutActivityType)
@@ -466,10 +483,10 @@ extension HealthKitClient {
           effortSource: effortScores[workout.uuid.uuidString]?.source,
           activityType: Self.workoutActivity(workout.workoutActivityType))
       }
-      workouts = analyticsWorkouts.filter { $0.start >= visibleStart }
+      workouts = localAnalyticsWorkouts.filter { $0.start >= visibleStart }
       updateEffortStatus()
       fitnessReadings = history.readings.filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) && $0.date <= now }
-      dailyMetrics = history.days.filter { $0.date <= now }
+      localDailyMetrics = history.days.filter { $0.date <= now }
       profile = profileResult
       WidgetCenter.shared.reloadAllTimelines()
     } catch {
@@ -623,9 +640,9 @@ extension HealthKitClient {
         workouts[index].appleEffort = selection.score
         workouts[index].effortSource = selection.source
       }
-      if let index = analyticsWorkouts.firstIndex(where: { $0.id == id }) {
-        analyticsWorkouts[index].appleEffort = selection.score
-        analyticsWorkouts[index].effortSource = selection.source
+      if let index = localAnalyticsWorkouts.firstIndex(where: { $0.id == id }) {
+        localAnalyticsWorkouts[index].appleEffort = selection.score
+        localAnalyticsWorkouts[index].effortSource = selection.source
       }
     }
     if failures > 0 {
@@ -695,10 +712,10 @@ extension HealthKitClient {
         workouts[index].splits = splits
         if totalSteps > 0 && workout.duration > 0 { workouts[index].cadence = totalSteps / (workout.duration / 60) }
       }
-      if let index = analyticsWorkouts.firstIndex(where: { $0.id == id }) {
-        analyticsWorkouts[index].heartRateSamples = heartValues
-        analyticsWorkouts[index].splits = splits
-        if totalSteps > 0 && workout.duration > 0 { analyticsWorkouts[index].cadence = totalSteps / (workout.duration / 60) }
+      if let index = localAnalyticsWorkouts.firstIndex(where: { $0.id == id }) {
+        localAnalyticsWorkouts[index].heartRateSamples = heartValues
+        localAnalyticsWorkouts[index].splits = splits
+        if totalSteps > 0 && workout.duration > 0 { localAnalyticsWorkouts[index].cadence = totalSteps / (workout.duration / 60) }
       }
       if heartResult != nil && stepsResult != nil && distanceResult != nil { loadedWorkoutDetails.insert(id) }
       else { workoutDetailsError = "Some workout details are unavailable. Approved data is still shown; reopen to retry." }

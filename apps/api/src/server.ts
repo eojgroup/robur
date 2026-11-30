@@ -9,8 +9,12 @@ import type { FitnessStore } from "./db.js";
 import { createAuthenticator, tokenHash, type Authenticator, type Principal } from "./auth.js";
 import { HttpError, object, parseConsent, parseSyncBatch, text } from "./health-cloud.js";
 
+import { AppleIdentityVerifier } from "./apple-auth.js";
+import { parseAccountEvents } from "./account-events.js";
+
 export function createServer(config: ApiConfig, store: FitnessStore, authenticate: Authenticator = createAuthenticator(config.googleWebClientId, store)): Express {
   const app = express();
+  const apple = new AppleIdentityVerifier();
   app.use(compression({ threshold: 1024, level: 4 }));
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -19,7 +23,7 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; frame-src https://accounts.google.com; connect-src 'self' https://accounts.google.com; img-src 'self' data: https://*.googleusercontent.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' https://accounts.google.com https://appleid.cdn-apple.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; frame-src https://accounts.google.com https://appleid.apple.com; connect-src 'self' https://accounts.google.com https://appleid.apple.com;  img-src 'self' data: https://*.googleusercontent.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
     next();
   });
   app.use(express.json({ limit: "4mb" }));
@@ -52,7 +56,27 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
     catch { res.status(503).json({ ok: false }); }
   });
   app.get("/api/config", (_req, res) => {
-    res.json({ googleWebClientId: config.googleWebClientId ?? null, consentVersion: "health-sync-v1", schemaVersion: 1 });
+    res.json({ googleWebClientId: config.googleWebClientId ?? null, appleWebClientId: config.appleWebClientId ?? null, consentVersion: "health-sync-v1", schemaVersion: 1 });
+  });
+  app.post("/api/auth/apple/challenge", async (req,res,next)=>{
+    try { rateLimit(`apple:${req.ip}`,10);res.json(await store.appleChallenge()); } catch(error) {next(error);}
+  });
+  app.post("/api/auth/apple/session", async (req,res,next)=>{
+    try {
+      rateLimit(`apple-session:${req.ip}`,10);
+      if(!object(req.body)||!["web","native"].includes(String(req.body.platform)))throw new HttpError(400,"Invalid Apple sign-in request.");
+      const nonce=text(req.body.nonce,"nonce",100);
+      const subject=await apple.verify(text(req.body.identityToken,"identityToken",16000),req.body.platform==="web"?config.appleWebClientId??"":"com.eojgroup.robur",tokenHash(nonce));
+      let owner:string|undefined;
+      if(req.body.link===true) {
+        const header=req.header("authorization")??"";
+        if(!/^Bearer \S+$/.test(header))throw new HttpError(401,"Sign in before linking an Apple ID.");
+        owner=(await authenticate(header.slice(7))).ownerId;
+      }
+      const sourceId=req.body.platform==="web"?"apple-web":text(req.body.sourceDeviceId,"sourceDeviceId");
+      if(req.body.platform==="native"&&!/^[0-9a-f-]{36}$/i.test(sourceId))throw new HttpError(400,"Invalid device identifier.");
+      res.status(201).json(await store.appleSession(subject,tokenHash(nonce),sourceId,req.body.platform==="web"?"Robur web":"Robur Apple device",owner));
+    } catch(error) {next(error);}
   });
   app.post("/api/pairings/redeem", async (req, res, next) => {
     try {
@@ -67,10 +91,21 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
   app.post("/api/pairings", auth, async (_req, res, next) => {
     try {
       const identity = principal(res);
-      if (identity.kind !== "google") throw new HttpError(403, "Create pairing codes from your signed-in web account.");
+      if (identity.kind !== "google" && identity.kind !== "apple") throw new HttpError(403, "Create pairing codes from your signed-in web account.");
       rateLimit(`new-pair:${identity.ownerId}`, 5);
       res.status(201).json(await store.createPairing(identity.ownerId));
     } catch (error) { next(error); }
+  });
+  app.get("/api/account", auth, (_req, res) => { res.json({id:principal(res).ownerId}); });
+  app.get("/api/account/events", auth, async (_req,res,next) => {
+    try { res.json({events:await store.accountEvents(principal(res).ownerId)}); } catch(error) { next(error); }
+  });
+  app.post("/api/account/events", auth, async (req,res,next) => {
+    try {
+      const owner = principal(res).ownerId, events = parseAccountEvents(req.body);
+      if(events.some(e=>e.kind==="review"&&!e.deleted) && !(await store.getConsent(owner))?.workoutReviews) throw new HttpError(403,"Enable workout review sharing before syncing reviews.");
+      res.json({events:await store.accountEvents(owner,events)});
+    } catch(error) { next(error); }
   });
   app.get("/api/health/status", auth, async (_req, res, next) => {
     try {

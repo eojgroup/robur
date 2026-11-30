@@ -69,11 +69,14 @@ struct RoburRootView: View {
   @EnvironmentObject private var journal: WorkoutJournal
   @StateObject private var recorder = PhoneWorkoutRecorder.shared
   @StateObject private var reviews = WorkoutReviewStore.shared
+  @StateObject private var cloud = CloudHealthSync.shared
+  @StateObject private var planner = TrainingPlannerStore.shared
   @State private var selectedTab = 0
   @State private var notificationTask: Task<Void, Never>?
   var body: some View {
     TabView(selection: $selectedTab) {
       AnalyticsExplorerView().tabItem { Label("Overview", systemImage: "chart.xyaxis.line") }.tag(0)
+      NavigationStack { HealthSyncSettingsView() }.tabItem { Label("Account", systemImage: "person.crop.circle") }.tag(2)
       TrainingPlannerView().tabItem { Label("Training", systemImage: "calendar") }.tag(1)
     }
     .tint(RoburStyle.orange)
@@ -87,6 +90,22 @@ struct RoburRootView: View {
       journal.synchronizeReviews()
       WorkoutMotionSuggestions.shared.setForeground(scenePhase == .active)
     }
+    .task(id: scenePhase) {
+      guard scenePhase == .active else { return }
+      while !Task.isCancelled {
+        await cloud.syncAccount(planner: planner, journal: journal)
+        cloud.startAutomaticUpload(health: healthKit, journal: journal)
+        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+      }
+    }
+    .onChange(of: cloud.accountHealth) { _, dashboard in
+      healthKit.mergeAccountHealth(dashboard?.records ?? [])
+    }
+    .onChange(of: cloud.connected) { _, connected in
+      if connected { Task { await cloud.syncAccount(planner: planner, journal: journal) } }
+    }
+    .onChange(of: planner.entries) { _, _ in cloud.captureAccountChanges(planner: planner, journal: journal) }
+    .onChange(of: journal.annotations) { _, _ in cloud.captureAccountChanges(planner: planner, journal: journal) }
     .onChange(of: reviews.reviews) { _, _ in journal.synchronizeReviews() }
     .onChange(of: healthKit.dailyMetrics) { _, days in
       let defaults = UserDefaults.standard

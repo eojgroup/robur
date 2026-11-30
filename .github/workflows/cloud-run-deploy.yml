@@ -61,6 +61,7 @@ jobs:
       TF_VAR_billing_currency: SEK
       TF_VAR_monthly_budget_usd: 25
       TF_VAR_enable_public_service: true
+      TF_VAR_apple_web_client_id: ${{ vars.APPLE_WEB_CLIENT_ID }}
       TF_VAR_google_web_client_id: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
       IMAGE_REPOSITORY: europe-west2-docker.pkg.dev/robur-505508/robur-app/robur-api
     steps:

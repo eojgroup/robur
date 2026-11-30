@@ -35,9 +35,9 @@ enum MetricColors {
   static func training(_ category: TrainingCategory) -> Color {
     switch category {
     case .strength: return color("strength")
-    case .endurance: return color("cardio")
-    case .mobility: return color("hrv")
-    case .sport: return color("energy")
+    case .endurance: return color("endurance")
+    case .mobility: return color("mobility")
+    case .sport: return color("sport")
     case .other: return .gray
     }
   }

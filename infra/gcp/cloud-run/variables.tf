@@ -44,3 +44,9 @@ variable "enable_public_service" {
   type        = bool
   default     = false
 }
+
+variable "apple_web_client_id" {
+  description = "Apple Services ID associated with the Robur primary App ID and HTTPS origin."
+  type        = string
+  default     = ""
+}

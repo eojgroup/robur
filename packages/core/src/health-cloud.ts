@@ -28,3 +28,12 @@ export interface HealthDashboard {
   consent: HealthConsent | null;
   truncated: boolean;
 }
+
+/** Account edits are independent of HealthKit ingestion and retain deletion tombstones. */
+export interface AccountEvent {
+  id: string;
+  kind: "plan" | "review";
+  updatedAt: string;
+  deleted: boolean;
+  data: { [key: string]: JsonValue };
+}

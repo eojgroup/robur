@@ -44,13 +44,25 @@ try {
   assert.equal(dashboard.records.find(r => r.kind === "daily")?.data.steps, 9000);
   assert.equal(dashboard.records.find(r => r.kind === "workout")?.data.heartRateSamples, undefined);
   assert.deepEqual((await store.dashboard(other, "1970-01-01T00:00:00Z")).records, []);
+  const event = {id:randomUUID().toUpperCase(),kind:"plan" as const,updatedAt:capturedAt,deleted:false,data:{activity:"running",startDate:capturedAt,durationMinutes:30,muscles:[],state:"confirmed"}};
+  await store.accountEvents(owner,[event]);
+  assert.equal((await store.accountEvents(owner)).length,1);
+  assert.deepEqual(await store.accountEvents(other),[]);
+  await store.accountEvents(owner,[{...event,deleted:true,data:{}}]);
+  await store.accountEvents(owner,[{...event,updatedAt:new Date(Date.now()-60000).toISOString()}]);
+  assert.equal((await store.accountEvents(owner))[0].deleted,true);
+  const challenge=await store.appleChallenge();
+  const appleSession=await store.appleSession(`synthetic-${owner}`,tokenHash(challenge.nonce),"apple-web","Synthetic Apple link",owner);
+  assert.equal(appleSession.userId,owner);
   await store.revokeConsent(owner);
   await assert.rejects(store.saveBatch(owner, batch), e => e instanceof HttpError && e.status === 403);
   await store.deleteHealthData(owner);
   assert.equal(await store.authenticateDevice(tokenHash(device.deviceToken)), null);
   assert.equal(await store.getConsent(owner), null);
   assert.deepEqual((await store.dashboard(owner, "1970-01-01T00:00:00Z")).records, []);
-  console.log("PostgreSQL smoke passed: runtime privileges, pairing, consent, idempotency, owner isolation, compact analytics and cascading deletion.");
+  assert.deepEqual(await store.accountEvents(owner),[]);
+  assert.equal(await store.authenticateDevice(tokenHash(appleSession.deviceToken)),null);
+  console.log("PostgreSQL smoke passed: account event persistence, tombstones, Apple linking, runtime privileges, pairing, consent, idempotency, owner isolation, compact analytics and cascading deletion.");
 } finally {
   await store.deleteHealthData(owner);
   await store.deleteHealthData(other);

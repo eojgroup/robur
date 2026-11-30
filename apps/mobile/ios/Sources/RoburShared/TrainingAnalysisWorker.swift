@@ -43,7 +43,7 @@ actor TrainingAnalysisWorker {
 
   func analytics(_ request: TrainingAnalysisRequest, now: Date = Date()) throws -> TrainingAnalyticsSnapshot {
     let analysis = try make(request, now: now).recoveryAnalysis
-    let series = MetricAnalytics.series(days: request.days, workouts: request.workouts, analysis: analysis, now: now)
+    let series = MetricAnalytics.series(days: request.days, workouts: request.workouts, analysis: analysis, now: now, annotations: request.annotations)
     let highlights = MetricAnalytics.highlights(series: series, workouts: request.workouts, analysis: analysis, now: now)
     try Task.checkCancellation()
     return .init(analysis: analysis, readings: series, highlights: highlights,

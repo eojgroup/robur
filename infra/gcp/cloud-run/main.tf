@@ -197,6 +197,10 @@ resource "google_cloud_run_v2_service" "health" {
         value = var.google_web_client_id
       }
       env {
+        name  = "APPLE_WEB_CLIENT_ID"
+        value = var.apple_web_client_id
+      }
+      env {
         name  = "DATABASE_POOL_MAX"
         value = "5"
       }

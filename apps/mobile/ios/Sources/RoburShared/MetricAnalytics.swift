@@ -2,7 +2,7 @@ import Foundation
 
 enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
   case recovery, fitness, acuteLoad, chronicLoad, sleep, hrv, restingHR, respiratoryRate, oxygen
-  case steps, exercise, stand, energy, cardio, weight, bodyFat, bmi, appleLoad
+  case steps, exercise, stand, energy, cardio, weight, bodyFat, bmi, appleLoad, trainingMinutes, appleEffort, personalFeeling
   var id: String { rawValue }
   var title: String {
     switch self {
@@ -23,6 +23,9 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .weight: return "Weight"
     case .bodyFat: return "Body fat"
     case .bmi: return "BMI"
+    case .trainingMinutes: return "Training duration"
+    case .appleEffort: return "Apple effort"
+    case .personalFeeling: return "Your feeling"
     case .appleLoad: return "Apple effort load"
     }
   }
@@ -30,7 +33,8 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .recovery, .fitness: return "/100"
     case .acuteLoad, .chronicLoad: return "AU/day"
-    case .sleep, .exercise, .stand: return "min"
+    case .sleep, .exercise, .stand, .trainingMinutes: return "min"
+    case .appleEffort, .personalFeeling: return "/10"
     case .hrv: return "ms"
     case .restingHR: return "bpm"
     case .respiratoryRate: return "breaths/min"
@@ -98,7 +102,7 @@ struct AnalyticsHighlight: Identifiable, Sendable {
 
 enum MetricAnalytics {
   static func series(days: [DailyHealthMetrics], workouts: [WorkoutRecord], analysis: RecoveryAnalysis,
-                     now: Date = Date(), calendar: Calendar = .current) -> [AnalyticsMetric: [AnalyticsReading]] {
+                     now: Date = Date(), calendar: Calendar = .current, annotations: [String: WorkoutAnnotation] = [:]) -> [AnalyticsMetric: [AnalyticsReading]] {
     var result: [AnalyticsMetric: [AnalyticsReading]] = [:]
     for metric in AnalyticsMetric.allCases {
       var values: [Date: Double] = [:]
@@ -106,6 +110,15 @@ enum MetricAnalytics {
         for day in days.sorted(by: { $0.date < $1.date }) where day.date <= now {
           if let value = day[keyPath: key], value.isFinite, value >= 0 { values[calendar.startOfDay(for: day.date)] = value }
         }
+      } else if [.trainingMinutes, .appleEffort, .personalFeeling].contains(metric) {
+        var observations: [Date: [Double]] = [:], seen: Set<String> = []
+        for workout in workouts where workout.end <= now && workout.minutes.isFinite && workout.minutes > 0 && seen.insert(workout.id).inserted {
+          let value = metric == .trainingMinutes ? workout.minutes : metric == .appleEffort ? workout.appleEffort : annotations[workout.id]?.quickReview?.feltEffort.map(Double.init)
+          if let value, value.isFinite, value > 0 {
+            observations[calendar.startOfDay(for: workout.start), default: []].append(value)
+          }
+        }
+        values = observations.mapValues { metric == .trainingMinutes ? $0.reduce(0,+) : $0.reduce(0,+) / Double($0.count) }
       } else if metric == .appleLoad {
         var seen: Set<String> = []
         for workout in workouts where workout.end <= now && seen.insert(workout.id).inserted {

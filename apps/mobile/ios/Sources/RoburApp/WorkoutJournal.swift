@@ -122,6 +122,19 @@ final class WorkoutJournal: ObservableObject {
     if let forwardingError { storageError = "Review saved on this iPhone; sync will retry. \(forwardingError)" }
   }
 
+  @discardableResult
+  func applyAccountReview(_ event: AccountEvent) throws -> Bool {
+    let previous = archive
+    let annotation = event.deleted ? WorkoutAnnotation() : try JSONDecoder().decode(WorkoutAnnotation.self, from: JSONEncoder().encode(event.data))
+    guard annotation.notes.count <= WorkoutReviewRules.maximumNotes, annotation.quickReview?.isValid != false else { return false }
+    annotations[event.id] = annotation
+    guard persist() else { restore(previous); return false }
+    // Forward shared review fields to Watch; personal effort is account data only.
+    _ = reviewStore.save(annotation: annotation, forID: event.id)
+    synchronizeReviews()
+    return true
+  }
+
   private func annotationKeys(for id: String) -> [String] {
     annotations.keys.filter { WorkoutReviewRules.canonicalID($0) == id }.sorted {
       if ($0 == id) != ($1 == id) { return $0 == id }

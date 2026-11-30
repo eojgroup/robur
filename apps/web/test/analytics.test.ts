@@ -44,7 +44,7 @@ describe("personal metric analytics",()=>{
   });
   it("shows transparent component sums, selects many metrics, and flags long efforts and sustained shifts",()=>{
     const records=exampleRecords(new Date("2026-11-11T12:00:00Z"));
-    expect(analyticsSeries(records)).toHaveLength(18);
+    expect(analyticsSeries(records).map(s=>s.key)).toEqual(expect.arrayContaining(["recovery","fitness","trainingMinutes","appleEffort","personalFeeling"]));
     for(const fitness of [false,true]) for(const point of contributionHistory(records,fitness)) {
       expect(Math.abs(point.parts.reduce((s,p)=>s+p.value,0)-point.score)).toBeLessThanOrEqual(.5);
       expect(point.parts.reduce((s,p)=>s+p.weight,0)).toBeCloseTo(1);

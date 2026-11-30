@@ -39,6 +39,19 @@ struct HealthSyncBatch: Encodable {
   let capturedAt: Date
   let records: [HealthSyncRecord]
 
+  static func decoder() -> JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .custom { value in
+      let text = try value.singleValueContainer().decode(String.self)
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      if let date = formatter.date(from: text) { return date }
+      formatter.formatOptions = [.withInternetDateTime]
+      if let date = formatter.date(from: text) { return date }
+      throw DecodingError.dataCorruptedError(in: try value.singleValueContainer(), debugDescription: "Invalid date")
+    }
+    return decoder
+  }
   static func encoder() -> JSONEncoder {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
@@ -138,5 +151,17 @@ enum HealthSyncExport {
       result.append(.init(kind: "score", id: "\(analysis.methodologyVersion)-\(dateKey(point.date))", observedAt: point.date, data: data))
     }
     return result
+  }
+}
+
+actor HealthExportWorker {
+  static let shared = HealthExportWorker()
+  func make(days: [DailyHealthMetrics], workouts: [WorkoutRecord], readings: [FitnessReading],
+    annotations: [String: WorkoutAnnotation], analysis: RecoveryAnalysis, includeReviews: Bool, includeDetails: Bool) throws -> [HealthSyncRecord] {
+    try Task.checkCancellation()
+    let records = try HealthSyncExport.make(days: days, workouts: workouts, readings: readings, annotations: annotations,
+      analysis: analysis, includeReviews: includeReviews, includeDetails: includeDetails)
+    try Task.checkCancellation()
+    return records
   }
 }

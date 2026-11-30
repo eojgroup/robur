@@ -16,8 +16,20 @@ export const metricSpecs = [
 ] as const;
 
 export function analyticsSeries(records: HealthRecord[]): Series[] {
-  return metricSpecs.map(([kind, key, title, unit]) => ({ key, title, unit, color: metricColor(key),
+  const base: Series[] = metricSpecs.map(([kind, key, title, unit]) => ({ key, title, unit, color: metricColor(key),
     points: key === "sessionLoad" ? workoutLoad(records) : points(records, kind, key) }));
+  return base.concat([
+      ["trainingMinutes","Training duration","min"], ["appleEffort","Apple effort","/10"], ["personalFeeling","Your feeling","/10"]
+    ].map(([key,title,unit])=>{
+      const days=new Map<string,number[]>(), originals=new Map<string,HealthRecord>();
+      for(const r of records.filter(r=>r.kind==="workout")) {
+        const review=r.data.review && typeof r.data.review==="object" && !Array.isArray(r.data.review)?r.data.review:{};
+        const quick=review.quickReview && typeof review.quickReview==="object" && !Array.isArray(review.quickReview)?review.quickReview:{};
+        const value=number(key==="trainingMinutes"?r.data.minutes:key==="appleEffort"?r.data.appleEffort:quick.feltEffort);
+        if(value!==undefined){const date=day(r);days.set(date,[...(days.get(date)??[]),value]);originals.set(date,r);}
+      }
+      return {key,title,unit,color:metricColor(key),points:[...days].sort().map(([date,values])=>({date,record:originals.get(date)!,value:values.reduce((s,v)=>s+v,0)/(key==="trainingMinutes"?1:values.length)}))};
+    }));
 }
 const timestamp = (date: string) => Date.parse(`${date}T12:00:00Z`);
 const dateAfter = (date: string, days: number) => new Date(timestamp(date) + days * 86400000).toISOString().slice(0,10);
