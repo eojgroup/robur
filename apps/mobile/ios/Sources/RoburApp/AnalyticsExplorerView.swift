@@ -40,7 +40,7 @@ struct AnalyticsExplorerView: View {
   }
   private var plotted: [AnalyticsPlotPoint] { chartData.points }
   private var plottedScores: [AnalyticsScorePlot] { chartData.scores }
-  private var pairs: [AnalyticsPair] { chartData.pairs }
+  private var pairs: [AnalyticsPair] { chartData.plottedPairs }
   private var chartKey: String {
     [String(dataRevision), chosen.map(\.rawValue).joined(separator: ","), effectiveScale.rawValue,
       healthKit.historyRange.rawValue, String(fitness), metricA.rawValue, metricB.rawValue, String(lag)].joined(separator: "|")

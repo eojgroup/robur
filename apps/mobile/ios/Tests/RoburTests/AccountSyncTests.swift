@@ -51,7 +51,8 @@ final class AccountSyncTests: XCTestCase {
       metrics: [.hrv, .sleep], scale: .raw, start: start, grain: nil, fitness: false, x: .hrv, y: .sleep, lag: 0)
     XCTAssertLessThanOrEqual(chart.points.count, 482)
     XCTAssertEqual(Set(chart.points.map(\.segment)), [0])
-    XCTAssertLessThanOrEqual(chart.pairs.count, 400)
+    XCTAssertLessThanOrEqual(chart.plottedPairs.count, 400)
+    XCTAssertEqual(chart.pairs.count, 7300)
     XCTAssertEqual(chart.pairCount, 7300)
     XCTAssertNotNil(chart.correlation)
   }
