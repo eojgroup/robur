@@ -49,6 +49,7 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var isLoadingHistory = false
   @Published private(set) var historyError: String?
   private var historyRequest = UUID()
+  private var historyQueue = HistoryRequestQueue()
   #endif
 
   private static let authorizationRequestKey = "RoburHealthKitAuthorizationRequested"
@@ -423,7 +424,7 @@ extension HealthKitClient {
 
   func loadHistory(range: HistoryRange) async {
     guard authorizationRequested, HKHealthStore.isHealthDataAvailable() else { return }
-    if isLoadingHistory && range == historyRange { return }
+    guard historyQueue.begin(range) else { return }
     if historyRange != range { workouts = []; fitnessReadings = [] }
     historyRange = range
     let request = UUID()
@@ -431,7 +432,10 @@ extension HealthKitClient {
     isLoadingHistory = true
     historyError = nil
     effortImportError = nil
-    defer { if historyRequest == request { isLoadingHistory = false } }
+    defer {
+      if historyRequest == request { isLoadingHistory = false }
+      if let next = historyQueue.finish() { Task { await self.loadHistory(range: next) } }
+    }
     await refreshHealthAuthorizationReview()
     let now = Date()
     let visibleStart: Date

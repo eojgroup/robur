@@ -2,6 +2,17 @@ import XCTest
 @testable import Robur
 
 final class AccountSyncTests: XCTestCase {
+  func testRapidHistoryChangesCoalesceToLatestWithoutConcurrentImports() {
+    var queue = HistoryRequestQueue()
+    XCTAssertTrue(queue.begin(.quarter))
+    XCTAssertFalse(queue.begin(.all))
+    XCTAssertFalse(queue.begin(.year))
+    XCTAssertEqual(queue.finish(), .year)
+    XCTAssertTrue(queue.begin(.year))
+    XCTAssertFalse(queue.begin(.all))
+    XCTAssertFalse(queue.begin(.year))
+    XCTAssertNil(queue.finish())
+  }
   func testOfflineEditsSurviveInFlightAcknowledgementAndRetainDeletionTombstones() throws {
     let id = UUID().uuidString, key = "plan:\(id)"
     var archive = AccountEventArchive(owner: "test-owner")

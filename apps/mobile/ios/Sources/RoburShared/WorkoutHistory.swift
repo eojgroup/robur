@@ -260,3 +260,20 @@ enum HealthImportMath {
     return result
   }
 }
+
+/// Coalesce rapid range changes instead of running several full HealthKit imports
+/// at once. Only the latest requested range is loaded after the active import.
+struct HistoryRequestQueue {
+  private(set) var active: HistoryRange?
+  private var pending: HistoryRange?
+  mutating func begin(_ range: HistoryRange) -> Bool {
+    guard active == nil else { pending = range == active ? nil : range; return false }
+    active = range
+    return true
+  }
+  mutating func finish() -> HistoryRange? {
+    active = nil
+    defer { pending = nil }
+    return pending
+  }
+}

@@ -193,7 +193,8 @@ identifiers.each do |identifier|
     capabilities = request_json(:get, "/v1/bundleIds/#{bundle_resource_id}/bundleIdCapabilities", token).fetch("data", [])
     unless capabilities.any? { |item| item.dig("attributes", "capabilityType") == "APPLE_ID_AUTH" }
       request_json(:post, "/v1/bundleIdCapabilities", token, body: {
-        data: { type: "bundleIdCapabilities", attributes: { capabilityType: "APPLE_ID_AUTH" },
+        data: { type: "bundleIdCapabilities", attributes: { capabilityType: "APPLE_ID_AUTH",
+          settings: [{ key: "APPLE_ID_AUTH_APP_CONSENT", options: [{ key: "PRIMARY_APP_CONSENT", enabled: true }] }] },
           relationships: { bundleId: { data: { type: "bundleIds", id: bundle_resource_id } } } }
       })
       capabilities_changed = true

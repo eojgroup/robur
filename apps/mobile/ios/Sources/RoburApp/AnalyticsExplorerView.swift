@@ -51,6 +51,8 @@ struct AnalyticsExplorerView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
+          HealthOverviewView(compactOnly: true)
+          TrainingReportView()
           VStack(alignment: .leading, spacing: 14) {
             HistoryRangePicker()
             Picker("Analysis", selection: $mode) { ForEach(ExplorerMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
@@ -62,10 +64,8 @@ struct AnalyticsExplorerView: View {
             }
             if mode != .relationship { Toggle("Highlight notable periods", isOn: $showHighlights).font(.subheadline) }
           }.roburCard()
-          TrainingReportView()
           inspector
           if !visibleHighlights.isEmpty { highlightsList }
-          HealthOverviewView(compactOnly: true)
           NavigationLink { FitnessHistoryView(embedded: true) } label: { Label("Training timeline & individual charts", systemImage: "chart.xyaxis.line") }
           if !healthKit.authorizationRequested { HistoryPermissionView() }
         }.frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)

@@ -22,6 +22,8 @@ export function exampleRecords(now=new Date()):HealthRecord[] {
     result.push({kind:"score",id:`example-score-${i}`,observedAt,data:{date,methodologyVersion:"example-only",recovery:Math.round(recoveryParts.reduce((s,p)=>s+p.contribution,0)),
       fitness:Math.round(fitnessParts.reduce((s,p)=>s+p.contribution,0)),coverage:1,acuteLoad:180+Math.sin(i/9)*45+stress*160,
       chronicLoad:170+Math.sin(i/25)*20,components:recoveryParts,fitnessComponents:fitnessParts}});
+    if(i%7===1)result.push({kind:"workout",id:`example-strength-${i}`,observedAt,data:{date,title:"Strength example",activityType:"traditionalStrength",minutes:40,appleEffort:6,review:{muscles:i%2?["Chest","Back","Arms"]:["Quads","Hamstrings","Glutes"],notes:"Synthetic review",quickReview:{feltEffort:6,sportFocus:[]}}}});
+    if(i%7===4)result.push({kind:"workout",id:`example-mobility-${i}`,observedAt,data:{date,title:"Mobility example",activityType:"mobility",minutes:20,review:{muscles:["Core"],notes:"",quickReview:{feltEffort:2,sportFocus:[]}}}});
     if(i%3===0||i===86)result.push({kind:"workout",id:`example-workout-${i}`,observedAt,data:{date,title:i===86?"Marathon-distance example":"Running example",activityType:"running",minutes:i===86?230:45,appleEffort:i===86?9:5,distanceKm:i===86?42.2:7.5}});
   }
   return result;
