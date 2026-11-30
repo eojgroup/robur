@@ -50,6 +50,7 @@ final class AccountSyncTests: XCTestCase {
     let chart = try await TrainingAnalysisWorker.shared.charts(series: [.hrv: readings, .sleep: readings], history: [],
       metrics: [.hrv, .sleep], scale: .raw, start: start, grain: nil, fitness: false, x: .hrv, y: .sleep, lag: 0)
     XCTAssertLessThanOrEqual(chart.points.count, 482)
+    XCTAssertEqual(Set(chart.points.map(\.segment)), [0])
     XCTAssertLessThanOrEqual(chart.pairs.count, 400)
     XCTAssertEqual(chart.pairCount, 7300)
     XCTAssertNotNil(chart.correlation)

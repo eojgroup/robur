@@ -51,10 +51,12 @@ extension TrainingAnalysisWorker {
       var segment = 0, previous: Date?
       let maxGap = plottedGrain == .month ? 40 : plottedGrain == .weekOfYear ? 9 : 2
       let strideSize = max(1, Int(ceil(Double(grouped.count) / 240)))
-      for (index, point) in grouped.enumerated() where index % strideSize == 0 || index == grouped.count - 1 {
+      for (index, point) in grouped.enumerated() {
         try Task.checkCancellation()
         if let previous, (calendar.dateComponents([.day], from: previous, to: point.date).day ?? 0) > maxGap { segment += 1 }
-        result.points.append(.init(metric: metric, date: point.date, value: point.value, segment: segment))
+        if index % strideSize == 0 || index == grouped.count - 1 {
+          result.points.append(.init(metric: metric, date: point.date, value: point.value, segment: segment))
+        }
         previous = point.date
       }
     }
