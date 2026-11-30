@@ -3,7 +3,7 @@ import HealthKit
 import WatchKit
 
 private enum WatchTheme {
-  static let orange = MetricColors.color("recovery", scheme: .dark)
+  static let orange = MetricColors.color("endurance", scheme: .dark)
   static let beige = Color(red: 0.96, green: 0.92, blue: 0.84)
   static let navy = Color(red: 0.055, green: 0.10, blue: 0.18)
 }

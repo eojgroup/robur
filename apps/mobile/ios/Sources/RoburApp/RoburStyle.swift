@@ -4,14 +4,14 @@ import SwiftUI
 enum RoburStyle {
   static let navy = Color(red: 0.055, green: 0.10, blue: 0.18)
   static let beige = Color(red: 0.95, green: 0.91, blue: 0.83)
-  static let orange = adaptive(light: UIColor(red: 0.66, green: 0.25, blue: 0.055, alpha: 1), dark: UIColor(red: 1, green: 0.64, blue: 0.32, alpha: 1))
+  static let orange = adaptive(light: UIColor(red: 0.09, green: 0.427, blue: 0.447, alpha: 1), dark: UIColor(red: 0.47, green: 0.824, blue: 0.796, alpha: 1))
   // Compatibility names keep existing screens on the same shared palette.
   static let teal = orange
   static let amber = adaptive(light: UIColor(red: 0.73, green: 0.32, blue: 0.055, alpha: 1), dark: UIColor(red: 1, green: 0.72, blue: 0.43, alpha: 1))
   static let blue = adaptive(light: UIColor(red: 0.09, green: 0.17, blue: 0.28, alpha: 1), dark: UIColor(red: 0.90, green: 0.85, blue: 0.75, alpha: 1))
-  static let ink = adaptive(light: UIColor(red: 0.055, green: 0.10, blue: 0.18, alpha: 1), dark: UIColor(red: 0.96, green: 0.93, blue: 0.87, alpha: 1))
-  static let background = adaptive(light: UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1), dark: UIColor(red: 0.035, green: 0.065, blue: 0.11, alpha: 1))
-  static let surface = adaptive(light: UIColor(red: 1, green: 0.99, blue: 0.965, alpha: 1), dark: UIColor(red: 0.07, green: 0.115, blue: 0.185, alpha: 1))
+  static let ink = adaptive(light: UIColor(red: 0.078, green: 0.161, blue: 0.235, alpha: 1), dark: UIColor(red: 0.929, green: 0.957, blue: 0.949, alpha: 1))
+  static let background = adaptive(light: UIColor(red: 0.949, green: 0.961, blue: 0.953, alpha: 1), dark: UIColor(red: 0.043, green: 0.106, blue: 0.145, alpha: 1))
+  static let surface = adaptive(light: UIColor(red: 1, green: 0.996, blue: 0.980, alpha: 1), dark: UIColor(red: 0.071, green: 0.153, blue: 0.192, alpha: 1))
   static let contentWidth: CGFloat = 1240
   private static func adaptive(light: UIColor, dark: UIColor) -> Color {
     Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
