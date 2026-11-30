@@ -53,7 +53,7 @@ struct FitnessHistoryView: View {
   private var inspectedDate: Date? { selectedDate.map { Calendar.current.startOfDay(for: $0) } }
   private var selectedSessions: [WorkoutRecord] {
     guard let date = inspectedDate else { return [] }
-    return healthKit.workouts.filter { Calendar.current.isDate($0.start, inSameDayAs: date) }
+    return healthKit.availableWorkouts.filter { Calendar.current.isDate($0.start, inSameDayAs: date) }
   }
   private var selectedHealth: DailyHealthMetrics? {
     guard let date = inspectedDate else { return nil }
@@ -80,7 +80,7 @@ struct FitnessHistoryView: View {
   }
   private var observedContent: some View {
     configuredContent
-      .onChange(of: healthKit.workouts, initial: true) { _, _ in recalculate() }
+      .onChange(of: healthKit.availableWorkouts, initial: true) { _, _ in recalculate() }
       .onChange(of: healthKit.analyticsWorkouts) { _, _ in recalculate() }
       .onChange(of: journal.annotations) { _, _ in recalculate() }
       .onChange(of: maxHR) { _, _ in recalculate() }
@@ -179,7 +179,7 @@ struct FitnessHistoryView: View {
       guard !Task.isCancelled, let result = try? await TrainingAnalysisWorker.shared.make(request), !Task.isCancelled else { return }
       scoreAnalysis = result.recoveryAnalysis
     }
-    timeline = TrainingTimeline.make(workouts: healthKit.workouts, days: healthKit.dailyMetrics,
+    timeline = TrainingTimeline.make(workouts: healthKit.availableWorkouts, days: healthKit.dailyMetrics,
       signal: signal, grain: grain, start: healthKit.historyRange.startDate())
   }
 
@@ -230,7 +230,7 @@ struct FitnessHistoryView: View {
       }
       DisclosureGroup("Sources & coverage") {
         VStack(alignment: .leading, spacing: 6) {
-          Text("\(healthKit.workouts.count) workouts · \(timeline.buckets.reduce(0) { $0 + $1.ratedSessions }) with Apple effort. Load is duration × imported Apple Fitness rating or Apple estimate; unrated sessions are excluded.")
+          Text("\(healthKit.availableWorkouts.count) workouts · \(timeline.buckets.reduce(0) { $0 + $1.ratedSessions }) with Apple effort. Load is duration × imported Apple Fitness rating or Apple estimate; unrated sessions are excluded.")
           Text("Scores use \(RecoveryAnalysis.version), consistently recomputed from currently available history. Recovery combines eligible autonomic, sleep and training-demand components. Fitness excludes acute recovery; it describes personal cardio change and sustained participation, not a clinical fitness measurement.")
           Text("Recovery averages include recorded days only. The dashed line uses each reading’s prior 30 days, with at least 7 recorded days. Missing measurements stay empty.")
           Text("Markers highlight long or high-effort sessions, marathon-distance runs and changes in sleep, HRV or resting heart rate. Associations do not establish cause.")
@@ -434,7 +434,7 @@ struct FitnessHistoryView: View {
 
   private var muscleCard: some View {
     let totals = MuscleGroup.allCases.map { group in
-      (group, healthKit.workouts.filter { journal.annotations[$0.id]?.muscles.contains(group) == true }.count)
+      (group, healthKit.availableWorkouts.filter { journal.annotations[$0.id]?.muscles.contains(group) == true }.count)
     }.filter { $0.1 > 0 }
     return VStack(alignment: .leading, spacing: 16) {
       Label("Muscle balance", systemImage: "figure.strengthtraining.traditional").font(.headline)

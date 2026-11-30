@@ -31,7 +31,7 @@ extension HealthKitClient {
       } else if record.kind == "workout", sessions[record.id] == nil, let minutes = number(d,"minutes"), minutes > 0 {
         let activity = WorkoutActivity(rawValue: string(d,"activityType") ?? "other") ?? .other
         sessions[record.id] = WorkoutRecord(id: record.id, start: record.observedAt,
-          end: record.observedAt.addingTimeInterval(minutes * 60), title: string(d,"title") ?? activity.title, symbol: activity.symbol,
+          end: string(d,"end").flatMap { ISO8601DateFormatter().date(from: $0) } ?? record.observedAt.addingTimeInterval(minutes * 60), title: string(d,"title") ?? activity.title, symbol: activity.symbol,
           minutes: minutes, distanceKm: number(d,"distanceKm"), energyKcal: number(d,"energyKcal"), averageHeartRate: number(d,"averageHeartRate"),
           source: "Robur account", appleEffort: number(d,"appleEffort"), activityType: activity)
       }

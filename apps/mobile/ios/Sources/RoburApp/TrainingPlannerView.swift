@@ -53,7 +53,7 @@ struct TrainingPlannerView: View {
     store.entries.filter { $0.startDate >= week.start && $0.startDate < week.end }.sorted { $0.startDate < $1.startDate }
   }
   private var weekWorkouts: [WorkoutRecord] {
-    healthKit.workouts.filter { $0.start >= week.start && $0.start < week.end }.sorted { $0.start < $1.start }
+    healthKit.availableWorkouts.filter { $0.start >= week.start && $0.start < week.end }.sorted { $0.start < $1.start }
   }
   private var comparisons: [TrainingSessionComparison] {
     TrainingSessionOverview.compare(plans: weekEntries, workouts: weekWorkouts)

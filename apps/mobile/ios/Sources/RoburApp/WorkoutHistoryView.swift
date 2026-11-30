@@ -10,7 +10,7 @@ struct WorkoutHistoryView: View {
   @State private var contentWidth: CGFloat = 360
 
   private var filtered: [WorkoutRecord] {
-    healthKit.workouts.filter { workout in
+    healthKit.availableWorkouts.filter { workout in
       let annotation = journal.annotations[workout.id] ?? WorkoutAnnotation()
       let text = [workout.title, annotation.notes,
                   annotation.muscles.map(\.rawValue).joined(separator: " ")].joined(separator: " ")
@@ -111,7 +111,7 @@ struct WorkoutDetailView: View {
   @State private var loaded = false
   @State private var loadingDetails = false
 
-  private var current: WorkoutRecord { healthKit.workouts.first { $0.id == workout.id } ?? workout }
+  private var current: WorkoutRecord { healthKit.availableWorkouts.first { $0.id == workout.id } ?? workout }
   private var zones: [HeartZoneTotal] {
     TrainingInsights.heartZones(samples: current.heartRateSamples, end: current.end, maxHR: maxHR)
   }
@@ -120,7 +120,7 @@ struct WorkoutDetailView: View {
     return current.minutes / km
   }
   private var comparablePace: Double? {
-    let similar = healthKit.workouts.filter { item in
+    let similar = healthKit.availableWorkouts.filter { item in
       guard item.id != current.id, item.activityType == current.activityType, item.title == current.title, item.start < current.start,
             item.start >= current.start.addingTimeInterval(-90 * 86_400),
             let km = item.distanceKm, km > 0,

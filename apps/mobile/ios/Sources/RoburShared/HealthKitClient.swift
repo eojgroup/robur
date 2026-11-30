@@ -17,6 +17,10 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var dailyMetrics: [DailyHealthMetrics] = []
   @Published var accountWorkouts: [WorkoutRecord] = [] { didSet { rebuildAccountWorkouts() } }
   @Published var accountDays: [DailyHealthMetrics] = [] { didSet { rebuildAccountDays() } }
+  var availableWorkouts: [WorkoutRecord] {
+    let start = historyRange.startDate() ?? .distantPast
+    return analyticsWorkouts.filter { $0.start >= start }
+  }
   var healthUploadDays: [DailyHealthMetrics] { localDailyMetrics }
   private func rebuildAccountWorkouts() {
     var records = Dictionary(accountWorkouts.map { ($0.id, $0) }, uniquingKeysWith: { _, value in value })
