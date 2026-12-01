@@ -53,12 +53,12 @@ enum CloudHealthSyncError: LocalizedError {
   case accountMismatch, endpoint, connection, consent, unavailable(Int), keychain, history, deploymentPaused
   var errorDescription: String? {
     switch self {
-    case .accountMismatch: return "This device’s training data is linked to another Google account. Sign in with that account to avoid mixing private records."
+    case .accountMismatch: return "This device’s training data is linked to another Robur account. Sign in with that account to avoid mixing private records."
     case .endpoint: return "Enter the HTTPS origin of your Robur dashboard, without a path, password or query."
     case .connection: return "Connect this device with a new code from your web dashboard."
     case .consent: return "Cloud consent is paused or changed. Review the upload choices before resuming."
     case .unavailable(let status):
-      if status == 401 { return "The device connection expired or was revoked. Connect with a new code." }
+      if status == 401 { return "Your account session expired or was revoked. Sign in again to reconnect this device." }
       if status == 403 { return "The server declined this upload. Review consent in the web dashboard." }
       if status == 429 { return "The server is busy. Wait a moment before retrying." }
       return "The server could not complete the request (HTTP \(status)). No retry will start automatically."
@@ -458,6 +458,11 @@ final class CloudHealthSync: ObservableObject {
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     request.httpBody = try encodedBody ?? body.map { try JSONEncoder().encode($0) }
     let (data, response) = try await session.data(for: request)
+    if let response = response as? HTTPURLResponse, response.statusCode == 401,
+      let token, token == connection?.deviceToken {
+      disconnect()
+      accountStatus = "Sign in again. Your saved training edits remain on this device."
+    }
     guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
       throw CloudHealthSyncError.unavailable((response as? HTTPURLResponse)?.statusCode ?? 0)
     }
