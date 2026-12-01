@@ -36,7 +36,7 @@ resource "google_secret_manager_secret" "identity" {
 }
 resource "google_secret_manager_secret_version" "identity" {
   for_each    = google_secret_manager_secret.identity
-  secret      = each.value.id
+  secret      = "projects/${data.google_project.current.number}/secrets/${each.value.secret_id}"
   secret_data = each.key == "admin-db-url" ? "postgresql://postgres:${random_password.migrations.result}@localhost/${local.identity_database}?host=${urlencode("/cloudsql/${google_sql_database_instance.health.connection_name}")}" : random_password.identity[each.key].result
   depends_on  = [google_sql_database.identity, google_sql_user.identity]
 }
