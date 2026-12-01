@@ -150,7 +150,8 @@ resource "google_cloud_run_v2_service" "identity" {
       }
     }
   }
-  depends_on = [google_project_iam_member.identity_sql, google_secret_manager_secret_iam_member.identity_runtime]
+  depends_on = [google_project_iam_member.identity_sql, google_secret_manager_secret_iam_member.identity_runtime,
+  google_secret_manager_secret_version.identity]
 }
 resource "google_cloud_run_v2_service_iam_member" "identity_web" {
   project  = var.project_id
