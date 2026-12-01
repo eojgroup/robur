@@ -138,6 +138,8 @@ struct AnalyticsExplorerView: View {
   }
   private var overlay: some View {
     let chartPoints = plotted
+    let metricCounts = Dictionary(grouping: chartPoints, by: \.metric).mapValues(\.count)
+    let markedPoints = chartPoints.filter { metricCounts[$0.metric, default: 0] < 60 || calendar.isDate($0.date, inSameDayAs: inspectionDate) }
     return VStack(alignment: .leading, spacing: 8) {
       if chartPoints.isEmpty {
         ContentUnavailableView("Your timeline starts here", systemImage: "chart.xyaxis.line", description: Text("Connect your account or Apple Health, then choose the metrics you want to explore."))
@@ -149,7 +151,7 @@ struct AnalyticsExplorerView: View {
             LineMark(x: .value("Date", point.date), y: .value("Value", point.value), series: .value("Segment", "\(point.metric.rawValue)-\(point.segment)"))
               .foregroundStyle(by: .value("Metric", point.metric.title)).lineStyle(StrokeStyle(lineWidth: 2.5))
           }
-          ForEach(chartPoints.filter { chartPoints.count < 50 || calendar.isDate($0.date, inSameDayAs: inspectionDate) }) { point in
+          ForEach(markedPoints) { point in
             PointMark(x: .value("Date", point.date), y: .value("Value", point.value))
               .foregroundStyle(by: .value("Metric", point.metric.title)).symbolSize(24)
           }
