@@ -50,52 +50,65 @@ struct AnalyticsExplorerView: View {
   private var visibleHighlights: [AnalyticsHighlight] { highlights.filter { $0.end >= lowerBound } }
 
   var body: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          VStack(alignment: .leading, spacing: 14) {
-            HistoryRangePicker()
-            chartPresets
-            ZStack {
-              switch mode {
-              case .overlay: overlay
-              case .components: componentsChart
-              case .relationship: relationship
-              }
-              if preparingCharts { ProgressView("Updating timeline…").padding(12).background(RoburStyle.surface, in: Capsule()) }
-            }
-            inspector
-            chartProperties
-          }.roburCard()
-          DisclosureGroup("Reports, scores & training details") {
-            HealthOverviewView(compactOnly: true)
-            TrainingReportView()
-          }.roburCard()
-          if !visibleHighlights.isEmpty { highlightsList }
-          NavigationLink { FitnessHistoryView(embedded: true) } label: { Label("Training timeline & individual charts", systemImage: "chart.xyaxis.line") }
-          if !healthKit.authorizationRequested { HistoryPermissionView() }
-        }.frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)
-      }.background(RoburStyle.background)
-        .navigationTitle("Overview").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          NavigationLink { HealthSettingsView() } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Goals, appearance and notifications")
-          Button { healthKit.requestAuthorization() } label: { Image(systemName: "heart.text.square") }.accessibilityLabel("Manage Health access")
-        }
-        .task { if healthKit.authorizationRequested { await healthKit.refreshTodaySnapshot() }; recalculate() }
-        .refreshable { await healthKit.refreshTodaySnapshot(); await healthKit.loadHistory(range: healthKit.historyRange) }
-        .onChange(of: healthKit.dailyMetrics) { _, _ in recalculate() }
-        .onChange(of: healthKit.analyticsWorkouts) { _, _ in recalculate() }
-        .onChange(of: healthKit.fitnessReference) { _, _ in recalculate() }
-        .onChange(of: journal.annotations) { _, _ in recalculate() }
-        .onChange(of: chosen) { _, _ in if !rawAllowed && scale == .raw { scale = .relative } }
-        .onChange(of: maxHR) { _, _ in recalculate() }
-        .onChange(of: stepsGoal) { _, _ in recalculate() }
-        .onChange(of: exerciseGoal) { _, _ in recalculate() }
-        .onChange(of: healthKit.historyRange) { _, _ in selected = nil; recalculate() }
-        .onDisappear { analysisTask?.cancel() }
-        .task(id: chartKey) { await prepareCharts() }
-        .sheet(isPresented: $showMetricLibrary) { metricLibrary }
+    NavigationStack { observedOverview }
+  }
+  private var observedOverview: some View {
+    overviewContent
+      .onChange(of: healthKit.dailyMetrics) { _, _ in recalculate() }
+      .onChange(of: healthKit.analyticsWorkouts) { _, _ in recalculate() }
+      .onChange(of: healthKit.fitnessReference) { _, _ in recalculate() }
+      .onChange(of: journal.annotations) { _, _ in recalculate() }
+      .onChange(of: chosen) { _, _ in if !rawAllowed && scale == .raw { scale = .relative } }
+      .onChange(of: maxHR) { _, _ in recalculate() }
+      .onChange(of: stepsGoal) { _, _ in recalculate() }
+      .onChange(of: exerciseGoal) { _, _ in recalculate() }
+      .onChange(of: healthKit.historyRange) { _, _ in selected = nil; recalculate() }
+      .onDisappear { analysisTask?.cancel() }
+      .task(id: chartKey) { await prepareCharts() }
+  }
+  private var overviewContent: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        timelineCard
+        supportingReports
+        if !visibleHighlights.isEmpty { highlightsList }
+        NavigationLink { FitnessHistoryView(embedded: true) } label: { Label("Training timeline & individual charts", systemImage: "chart.xyaxis.line") }
+        if !healthKit.authorizationRequested { HistoryPermissionView() }
+      }.frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)
+    }.background(RoburStyle.background)
+      .navigationTitle("Overview").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        NavigationLink { HealthSettingsView() } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Goals, appearance and notifications")
+        Button { healthKit.requestAuthorization() } label: { Image(systemName: "heart.text.square") }.accessibilityLabel("Manage Health access")
+      }
+      .task { if healthKit.authorizationRequested { await healthKit.refreshTodaySnapshot() }; recalculate() }
+      .refreshable { await healthKit.refreshTodaySnapshot(); await healthKit.loadHistory(range: healthKit.historyRange) }
+      .sheet(isPresented: $showMetricLibrary) { metricLibrary }
+  }
+  private var timelineCard: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HistoryRangePicker()
+      chartPresets
+      ZStack {
+        chartCanvas
+        if preparingCharts { ProgressView("Updating timeline…").padding(12).background(RoburStyle.surface, in: Capsule()) }
+      }
+      inspector
+      chartProperties
+    }.roburCard()
+  }
+  @ViewBuilder private var chartCanvas: some View {
+    switch mode {
+    case .overlay: overlay
+    case .components: componentsChart
+    case .relationship: relationship
     }
+  }
+  private var supportingReports: some View {
+    DisclosureGroup("Reports, scores & training details") {
+      HealthOverviewView(compactOnly: true)
+      TrainingReportView()
+    }.roburCard()
   }
   private var presetValues: [(String, [AnalyticsMetric])] {
     [("Balanced", [.recovery, .trainingMinutes, .sleep, .hrv]),
