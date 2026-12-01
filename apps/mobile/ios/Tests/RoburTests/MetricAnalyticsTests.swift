@@ -7,6 +7,14 @@ final class MetricAnalyticsTests: XCTestCase {
   private func readings(_ count: Int, _ value: (Int) -> Double) -> [AnalyticsReading] {
     (0..<count).map { .init(date: date($0), value: value($0)) }
   }
+  func testRelativeRangeKeepsRawValuesAndSparseDates() {
+    let source = [AnalyticsReading(date: date(0), value: 10), AnalyticsReading(date: date(2), value: 20)]
+    let compared = MetricAnalytics.compare(source, scale: .relative, calendar: calendar)
+    XCTAssertEqual(compared.map(\.value), [0, 100])
+    XCTAssertEqual(compared.map(\.raw), [10, 20])
+    XCTAssertEqual(compared.map(\.date), source.map(\.date))
+    XCTAssertEqual(MetricAnalytics.compare([source[0]], scale: .relative, calendar: calendar).first?.value, 50)
+  }
   func testComparisonUsesOnlyPriorDistinctDatesAndPreservesRawReadings() {
     let source = readings(9) { $0 < 7 ? 10 : $0 == 7 ? 20 : 1000 }
     let compared = MetricAnalytics.compare(source + [source[0]], scale: .percent, calendar: calendar)

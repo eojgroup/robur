@@ -37,6 +37,8 @@ final class AppPresentationTests: XCTestCase {
     }
     let health = HealthKitClient(previewWorkouts: workouts, previewReadings: readings, defaults: defaults,
       previewDays: days, previewProfile: HealthProfile(age: 35, biologicalSex: "Male", bloodType: "A+", heightCm: 180, weightKg: 78, bodyFatPercent: 19, bmi: 24.1))
+    XCTAssertEqual(health.dailyMetrics.count, days.count)
+    XCTAssertEqual(health.analyticsWorkouts.count, workouts.count)
     let journal = WorkoutJournal(url: directory.appendingPathComponent("journal.json"))
     for workout in workouts {
       XCTAssertTrue(journal.save(WorkoutAnnotation(muscles: [.back, .glutes], effort: 7,
@@ -110,7 +112,7 @@ final class AppPresentationTests: XCTestCase {
         window.makeKeyAndVisible()
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
-        try await Task.sleep(nanoseconds: 600_000_000)
+        try await Task.sleep(nanoseconds: name == "overview" ? 1_500_000_000 : 600_000_000)
         var rendered = false
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
           rendered = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)

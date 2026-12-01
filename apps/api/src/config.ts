@@ -7,6 +7,9 @@ export interface ApiConfig {
   corsOrigin: string;
   googleWebClientId?: string;
   appleWebClientId?: string;
+  oidcIssuer?:string;
+  oidcClientId?:string;
+  publicBaseUrl?:string;
   webRoot?: string;
 }
 
@@ -18,6 +21,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     corsOrigin: env.CORS_ORIGIN ?? (env.NODE_ENV === "production" ? "" : "http://localhost:5173"),
     googleWebClientId: env.GOOGLE_WEB_CLIENT_ID,
     appleWebClientId: env.APPLE_WEB_CLIENT_ID,
+    oidcIssuer:env.OIDC_ISSUER,
+    oidcClientId:env.OIDC_CLIENT_ID,
+    publicBaseUrl:env.PUBLIC_BASE_URL,
     webRoot: env.WEB_ROOT
   };
 }

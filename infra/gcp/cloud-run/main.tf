@@ -201,6 +201,18 @@ resource "google_cloud_run_v2_service" "health" {
         value = var.apple_web_client_id
       }
       env {
+        name  = "OIDC_ISSUER"
+        value = "${local.identity_url}/realms/robur"
+      }
+      env {
+        name  = "OIDC_CLIENT_ID"
+        value = "robur-app"
+      }
+      env {
+        name  = "PUBLIC_BASE_URL"
+        value = "https://robur-health-ydne76eqcq-nw.a.run.app"
+      }
+      env {
         name  = "DATABASE_POOL_MAX"
         value = "5"
       }
@@ -240,7 +252,7 @@ resource "google_cloud_run_v2_service" "health" {
     }
   }
   depends_on = [google_project_service.required["run.googleapis.com"], google_project_iam_member.sql_client,
-  google_secret_manager_secret_iam_member.database_urls]
+  google_secret_manager_secret_iam_member.database_urls, google_secret_manager_secret_iam_member.identity_migration]
 }
 resource "google_cloud_run_v2_service_iam_member" "web_access" {
   count    = var.enable_public_service ? 1 : 0
@@ -280,6 +292,15 @@ resource "google_cloud_run_v2_job" "migrate" {
             }
           }
         }
+        env {
+          name = "IDENTITY_DATABASE_URL"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.identity["admin-db-url"].secret_id
+              version = google_secret_manager_secret_version.identity["admin-db-url"].version
+            }
+          }
+        }
         volume_mounts {
           name       = "cloudsql"
           mount_path = "/cloudsql"
@@ -292,7 +313,7 @@ resource "google_cloud_run_v2_job" "migrate" {
     }
   }
   depends_on = [google_project_service.required["run.googleapis.com"], google_project_iam_member.sql_client,
-  google_secret_manager_secret_iam_member.database_urls]
+  google_secret_manager_secret_iam_member.database_urls, google_secret_manager_secret_iam_member.identity_migration]
 }
 
 resource "google_billing_budget" "robur" {

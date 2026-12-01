@@ -8,8 +8,8 @@ provisioned in Claritas. The live HTTPS origin is:
 
 The database migration and runtime readiness checks passed. Google Auth Platform
 uses a dedicated Robur Web client with this JavaScript origin. The public
-example is synthetic; real Health data requires Google sign-in, device pairing
-and explicit consent.
+example is synthetic; real Health data requires an authenticated account and
+explicit upload consent. Managed accounts are described in the 1.11 section below.
 
 ## Deployment choice and budget
 
@@ -20,8 +20,8 @@ workflows from provisioning a cluster. Cloud changes on `main` deploy through `c
 `GCP_HEALTH_DEPLOYMENTS_ENABLED=true`. Pull requests validate only. The separate
 legacy deployment gates remain false.
 
-The deployed small-beta profile uses one Cloud Run service for both web and API,
-plus a dedicated Cloud SQL PostgreSQL instance. Both stay in `europe-west2`.
+The small-beta profile uses one Cloud Run service for both web and API, a separate
+Robur Keycloak service, and one Cloud SQL PostgreSQL instance. All stay in `europe-west2`.
 The infrastructure is separate from the legacy GKE state:
 
 | Item | Configuration | Planning allowance, USD/month |
@@ -31,6 +31,12 @@ The infrastructure is separate from the legacy GKE state:
 | Backups | Seven daily backups; no PITR/continuous WAL archive | $1–2 |
 | Cloud Run, registry, secrets and light beta traffic | Request billing, minimum zero, maximum one instance | $0–3 |
 | Estimated small-beta total | No GKE fee, load balancer, NAT or VPC connector | **$11–20** |
+
+These initial allowances predate the dedicated identity service added in 1.11.
+Identity adds request-billed compute and some storage on the same SQL instance;
+review actual charges after use against the $25 planning ceiling. The identity
+service scales from zero to one instance, with 1 CPU/1GiB for Keycloak and
+0.1 CPU/128MiB for its connection proxy. Cold starts can delay the first sign-in.
 
 These are conservative planning allowances, not a Google price quote or a hard
 billing cap. Cloud Run and egress charges depend on use, and free-tier credits
@@ -246,3 +252,84 @@ Validate Google and Apple on phone/tablet/web, explicit identity linking, offlin
 plan edits/deletions, review consent changes, account deletion, and signed-out
 isolation. Device crashes require physical-device validation; no submitted Apple
 crash feedback was available on 30 November 2026.
+
+## Dedicated managed accounts and shared timeline (1.11)
+
+Robur runs its **own Keycloak server**, separate from Claritas:
+
+- Identity service: `https://robur-identity-112122569407.europe-west2.run.app`
+- Issuer: `https://robur-identity-112122569407.europe-west2.run.app/realms/robur`
+- Account console: `https://robur-identity-112122569407.europe-west2.run.app/realms/robur/account/`
+- Database/login: `robur_identity` on the existing `robur-health-sql` instance.
+  The Health and identity runtime roles cannot connect to each other's database.
+
+The pinned, optimized container includes the Apple identity extension used by the
+Claritas implementation. Registration, password sign-in, profile management,
+two-step security and device/session revocation are available through the Robur
+account UI and Keycloak account console. Email verification and password recovery
+require SMTP configuration; until configured, registration uses a username and
+password, email is not trusted and password recovery is disabled.
+
+All devices use the same authorization-code flow with S256 PKCE. The server
+verifies issuer, audience, signature, nonce, state and expiry. Web credentials use
+Secure HttpOnly SameSite cookies; native clients use a one-use, verifier-bound
+handoff and keep the resulting revocable credential in Keychain. Tokens never
+appear in native callback URLs. Managed credentials expire after 30 days.
+Keycloak backchannel logout revokes the associated Robur sessions. The separate
+Connected devices list can revoke individual devices or all Robur credentials.
+
+Existing Google/Apple accounts should first sign in with their existing method,
+then choose **Account → Link managed Robur account**. Linking requires proof of
+the existing account and interactive identity authentication. Accounts are never
+merged by email. A managed identity already attached to another Robur owner is
+rejected. Local unsynced data cannot be silently moved to another account.
+Health sharing remains a separate choice; training plans sync without enabling
+Health uploads. Cloud dataset deletion removes Health records, plans, reviews,
+profile, application identity links and device credentials. It does not remove
+the separate Keycloak identity; support handles complete identity deletion.
+
+### Provider and email setup
+
+Set these credentials directly in the GitHub **production** environment.
+The release bootstrap preserves existing realm users/settings and enables only
+providers whose complete configuration is supplied. Existing direct Google and
+native Apple sign-in remain available during migration.
+
+| Integration | Production secrets | Provider configuration |
+| --- | --- | --- |
+| Google broker | `KEYCLOAK_GOOGLE_CLIENT_SECRET` | Use Robur's existing `GOOGLE_WEB_CLIENT_ID`; add the Google callback below. |
+| Apple broker | `KEYCLOAK_APPLE_CLIENT_ID`, `KEYCLOAK_APPLE_TEAM_ID`, `KEYCLOAK_APPLE_KEY_ID`, `KEYCLOAK_APPLE_PRIVATE_KEY` | Services ID grouped with `com.eojgroup.robur`; private key is the full `.p8` text. |
+| Verified email/recovery | `KEYCLOAK_SMTP_HOST`, `KEYCLOAK_SMTP_PORT`, `KEYCLOAK_SMTP_FROM`, `KEYCLOAK_SMTP_USER`, `KEYCLOAK_SMTP_PASSWORD` | Authenticated STARTTLS mail server. All fields are required. |
+
+Google authorized redirect:
+`https://robur-identity-112122569407.europe-west2.run.app/realms/robur/broker/google/endpoint`
+
+Apple domain: `robur-identity-112122569407.europe-west2.run.app`
+
+Apple return URL:
+`https://robur-identity-112122569407.europe-west2.run.app/realms/robur/broker/apple/endpoint`
+
+Run the cloud release workflow after configuring these values. Credentials are
+used only by provisioning and the identity server, never shipped in the app.
+Bootstrap uses a temporary installation admin, verifies the deployment service
+account, then removes that temporary user. Provisioner credentials stay in Secret
+Manager and are masked in Actions; no real user/Health data is used for testing.
+
+Delivery now builds both images, migrates/isolate database roles, brings up and
+configures identity, then rolls out the application. A disposable synthetic user
+exercises a real browser-protocol login, PKCE callback, profile/session ownership
+and backchannel logout before the temporary user and its Robur data are deleted.
+See [Keycloak container guidance](https://www.keycloak.org/server/containers) and
+[temporary admin guidance](https://www.keycloak.org/server/bootstrap-admin-recovery).
+
+### Graph-first overview
+
+Web, iPhone and iPad lead with a single shared chart. Balanced, Training, Recovery
+and Health presets select related signals; the metric library adds training type,
+effort, session load and muscle groups alongside Health and score metrics.
+Up to six lines keep the chart readable. The default relative scale maps each
+metric's observed minimum/maximum in the visible period to 0/100; flat series
+sit at 50. It compares patterns, not units or health quality. The date inspector
+always shows original recorded values and missing observations stay absent.
+Personal-baseline, recorded-unit, contribution and relationship modes remain in
+chart settings. Reports and training details sit below the main chart.

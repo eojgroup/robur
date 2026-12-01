@@ -14,3 +14,21 @@ describe("training reporting",()=>{
   const summary=trainingSummary(records,events,"all","Calves");expect(summary.workouts).toHaveLength(1);expect(summary.personal).toBe(6);
  });
 });
+
+import { relativePoints,trainingContextSeries } from "../src/analytics";
+describe("unified graph data",()=>{
+ it("compares independent units without requiring a personal baseline or inventing missing dates",()=>{
+  const points=[{date:"2026-01-01",value:10,record:records[0]},{date:"2026-01-03",value:20,record:records[0]}];
+  expect(relativePoints(points).map(p=>p.value)).toEqual([0,100]);
+  expect(relativePoints(points).map(p=>p.date)).toEqual(["2026-01-01","2026-01-03"]);
+  expect(relativePoints([points[0]]).map(p=>p.value)).toEqual([50]);
+  expect(points.map(p=>p.value)).toEqual([10,20]);
+ });
+ it("puts training categories and muscle reviews on the shared daily timeline",()=>{
+  const context=trainingContextSeries(records);
+  expect(context.find(s=>s.key==="enduranceMinutes")?.points[0].value).toBe(60);
+  expect(context.find(s=>s.key==="strengthMinutes")?.points[0].value).toBe(30);
+  expect(context.find(s=>s.key==="muscleCore")?.points[0].value).toBe(1);
+  expect(context.find(s=>s.key==="muscleChest")?.points).toEqual([]);
+ });
+});

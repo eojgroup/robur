@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Security
+import UIKit
 
 private struct HealthSyncConnection: Codable {
   let origin: URL
@@ -91,6 +92,7 @@ final class CloudHealthSync: ObservableObject {
   private var lastUploadedHealthRevision: Date?
   private var lastAutomaticUpload: Date?
   @Published private(set) var accountHealth: CloudHealthDashboard?
+  @Published private(set) var managedAccounts = false
   @Published private(set) var accountProvider = "Google"
   @Published private(set) var accountID: String?
   @Published private(set) var syncingAccount = false
@@ -140,7 +142,7 @@ final class CloudHealthSync: ObservableObject {
       let origin = try Self.origin(serverOrigin)
       let sourceId = UUID().uuidString
       let body: [String: HealthSyncValue] = ["code": .string(code.trimmingCharacters(in: .whitespacesAndNewlines)),
-        "sourceDeviceId": .string(sourceId), "deviceName": .string("Robur Apple device")]
+        "sourceDeviceId": .string(sourceId), "deviceName": .string(UIDevice.current.name)]
       let response = try await request(origin: origin, path: "/api/pairings/redeem", method: "POST", body: body)
       struct Pairing: Decodable { let deviceToken: String; let userId: String }
       let pairing = try JSONDecoder().decode(Pairing.self, from: response)
@@ -150,6 +152,46 @@ final class CloudHealthSync: ObservableObject {
       connection = saved; connected = true; accountProvider = "Google"; accountID = saved.userId
       try await consent(detailed: detailed, reviews: reviews)
       status = "Connected and consent saved. Choose Upload to share approved history."
+    } catch { self.error = error.localizedDescription }
+  }
+
+  func refreshAccountConfiguration() async {
+    do {
+      struct Config: Decodable { let managedAccounts: Bool? }
+      let origin = try Self.origin(serverOrigin)
+      let data = try await request(origin: origin, path: "/api/config")
+      managedAccounts = try JSONDecoder().decode(Config.self, from: data).managedAccounts ?? false
+    } catch { /* Offline clients retain their existing account and pending edits. */ }
+  }
+  func accountRequest(path: String, method: String = "GET", body: [String: HealthSyncValue]? = nil) async throws -> Data {
+    guard let connection else { throw CloudHealthSyncError.connection }
+    return try await request(origin: connection.origin, path: path, method: method, token: connection.deviceToken, body: body)
+  }
+  func beginManagedSignIn(challenge: String, state: String) async throws -> URL {
+    let origin = try Self.origin(serverOrigin)
+    let data = try await request(origin: origin, path: "/api/auth/oidc/native/start", method: "POST", token: connection?.deviceToken,
+      body: ["challenge": .string(challenge), "state": .string(state)])
+    struct Start: Decodable { let url: URL }
+    let result = try JSONDecoder().decode(Start.self, from: data)
+    guard result.url.scheme == "https", result.url.host == origin.host else { throw CloudHealthSyncError.endpoint }
+    return result.url
+  }
+  func finishManagedSignIn(code: String, verifier: String, shareHealth: Bool, detailed: Bool, reviews: Bool) async {
+    guard !working else { return }
+    working = true; error = nil; defer { working = false }
+    do {
+      let origin = try Self.origin(serverOrigin), sourceId = UUID().uuidString
+      let wasConnected = connected
+      let data = try await request(origin: origin, path: "/api/auth/oidc/native/redeem", method: "POST",
+        body: ["code": .string(code), "verifier": .string(verifier), "sourceDeviceId": .string(sourceId), "deviceName": .string(UIDevice.current.name)])
+      struct Session: Decodable { let deviceToken: String; let userId: String }
+      let result = try JSONDecoder().decode(Session.self, from: data)
+      guard eventArchive.owner.isEmpty || eventArchive.owner == result.userId else { throw CloudHealthSyncError.accountMismatch }
+      let saved = HealthSyncConnection(origin: origin, deviceToken: result.deviceToken, sourceDeviceId: sourceId, userId: result.userId, provider: "Robur")
+      try HealthSyncKeychain.save(JSONEncoder().encode(saved))
+      connection = saved; connected = true; accountID = saved.userId; accountProvider = "Robur"
+      if !wasConnected && shareHealth { try await consent(detailed: detailed, reviews: reviews) }
+      status = "Your Robur account is connected. Training follows this account across devices."
     } catch { self.error = error.localizedDescription }
   }
 

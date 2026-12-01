@@ -22,6 +22,16 @@ class PlanBoundaryTests(unittest.TestCase):
                       resource("google_billing_budget", {"budget_filter": [{"projects": ["projects/other"]}]})]:
             self.assertTrue(guard.check({"resource_changes": [value]}))
 
+    def test_identity_has_its_own_bounded_service_but_not_an_extra_sql_instance(self):
+        identity = resource("google_cloud_run_v2_service", {"name":"robur-identity","template":[{"scaling":[{"min_instance_count":0,"max_instance_count":1}],"containers":[
+            {"name":"keycloak","resources":[{"limits":{"cpu":"1","memory":"1Gi"}}]},
+            {"name":"cloudsql","image":"gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.18.2","resources":[{"limits":{"cpu":"0.1","memory":"128Mi"}}]}]}]})
+        identity["address"] = "google_cloud_run_v2_service.identity"
+        self.assertEqual(guard.check({"resource_changes":[identity]}),[])
+        identity["change"]["after"]["template"][0]["scaling"][0]["min_instance_count"] = 1
+        self.assertTrue(guard.check({"resource_changes":[identity]}))
+        self.assertTrue(guard.check({"resource_changes":[resource("google_sql_database_instance",{}),resource("google_sql_database_instance",{})]}))
+
     def test_accepts_project_budget_and_unchanged_runtime_identity(self):
         self.assertEqual(guard.check({"resource_changes": [
             resource("google_service_account", {"project": guard.PROJECT}, ["no-op"]),

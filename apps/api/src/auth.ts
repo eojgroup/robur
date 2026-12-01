@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, verify, type JsonWebKey } from "node:crypto";
 import { HttpError } from "./health-cloud.js";
 
-export interface Principal { ownerId: string; kind: "google" | "apple" | "device"; sourceDeviceId?: string }
+export interface Principal { ownerId: string; kind: "google" | "apple" | "oidc" | "device"; sourceDeviceId?: string }
 export interface DeviceLookup { authenticateDevice(tokenHash: string): Promise<Principal | null> }
 export type Authenticator = (token: string) => Promise<Principal>;
 export const tokenHash = (value: string) => createHash("sha256").update(value).digest("hex");

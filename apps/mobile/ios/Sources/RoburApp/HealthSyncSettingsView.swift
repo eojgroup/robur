@@ -26,75 +26,20 @@ struct HealthSyncSettingsView: View {
           Text("Recovery, fitness history and all other on-device features remain available.").font(.caption).foregroundStyle(.secondary)
         }
       } else {
-        Section("Private web dashboard") {
-          Text("Connect a browser and this device to view the same training and Health history. Cloud sync is optional; all on-device features work without it.")
-            .font(.subheadline)
-          TextField("Dashboard HTTPS address", text: $cloud.serverOrigin)
-            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            .disabled(cloud.connected || cloud.working)
-          if let origin {
-            Link("Open dashboard and create a device code", destination: origin)
-            Link("Privacy and data retention", destination: origin.appendingPathComponent("privacy"))
-          }
-        }
-        if !cloud.connected {
-          Section("Connect this device") {
-            Text("Sign in on the web dashboard, create a one-use device code, and enter it here. The connection is stored in this device’s Keychain.")
-              .font(.caption).foregroundStyle(.secondary)
-            TextField("One-use connection code", text: $code)
-              .textInputAutocapitalization(.characters).autocorrectionDisabled()
-            Button("Connect & save upload choices") {
-              Task { await cloud.connect(code: code, detailed: detailed, reviews: reviews); code = "" }
-            }.disabled(!accepted || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || origin == nil || cloud.working)
-          }
-        }
-        Section("Your account") {
-          if let id = cloud.accountID {
-            Label("\(cloud.accountProvider) account connected", systemImage: "checkmark.shield")
-            Text(id).font(.caption).textSelection(.enabled)
+        Section("Robur account") {
+          if cloud.connected {
+            Label("\(cloud.accountProvider) account connected", systemImage: "person.crop.circle.badge.checkmark")
+            NavigationLink("Profile, security & connected devices") { AccountManagementView() }
             Text(cloud.accountStatus).font(.caption).foregroundStyle(.secondary)
-            Button("Sync training now") { Task { await cloud.syncAccount(planner: .shared, journal: journal) } }.disabled(cloud.syncingAccount)
-          } else {
-            Button("Sign in with Google") {
-              Task {
-                do {
-                  let state = UUID().uuidString
-                  let origin = try CloudHealthSync.origin(cloud.serverOrigin)
-                  guard var url = URLComponents(url: origin.appending(path: "connect"), resolvingAgainstBaseURL: false) else { return }
-                  url.queryItems = [URLQueryItem(name: "state", value: state)]
-                  guard let startURL = url.url else { return }
-                  let callback = try await authenticationSession.authenticate(using: startURL, callbackURLScheme: "robur")
-                  let result = URLComponents(url: callback, resolvingAgainstBaseURL: false)
-                  guard callback.host == "account", result?.queryItems?.first(where: { $0.name == "state" })?.value == state,
-                    let code = result?.queryItems?.first(where: { $0.name == "code" })?.value else { return }
-                  await cloud.connect(code: code, detailed: detailed, reviews: reviews)
-                } catch { signInError = error.localizedDescription }
-              }
-            }.disabled(!accepted || cloud.working || origin == nil)
-            Text("Accept the sharing choices below, then sign in. Your training plans sync automatically while Robur is open. Optional workout reviews follow your sharing choice.").font(.caption).foregroundStyle(.secondary)
-            if let signInError { Text(signInError).font(.caption).foregroundStyle(.red) }
+          } else if cloud.managedAccounts {
+            ManagedAccountSignIn(shareHealth: accepted, detailed: detailed, reviews: reviews)
           }
         }
-        Section(cloud.connected ? "Link Apple ID" : "Sign in with Apple") {
-          SignInWithAppleButton(cloud.connected ? .continue : .signIn) { request in
-            request.requestedScopes = [.email]
-            if let appleNonce { request.nonce = SHA256.hash(data: Data(appleNonce.utf8)).map { String(format: "%02x", $0) }.joined() }
-          } onCompletion: { result in
-            let nonce = appleNonce
-            appleNonce = nil
-            Task {
-              defer { Task { appleNonce = try? await cloud.appleChallenge() } }
-              do {
-                let authorization = try result.get()
-                guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
-                  let token = credential.identityToken, let nonce else { return }
-                await cloud.connectApple(identityToken: token, nonce: nonce, detailed: detailed, reviews: reviews)
-              } catch { signInError = error.localizedDescription }
-            }
-          }.signInWithAppleButtonStyle(.black).frame(height: 46)
-            .disabled(appleNonce == nil || (!cloud.connected && !accepted) || cloud.working)
-          Text(cloud.connected ? "Linking keeps the same training history when you sign in with Apple on another device." : "Use the same Apple ID on phone, tablet and web. To keep an existing Google account, sign in with Google first, then link your Apple ID here.").font(.caption).foregroundStyle(.secondary)
-        }.task { appleNonce = try? await cloud.appleChallenge() }
+        Section("Other connection options") {
+          DisclosureGroup("Existing Google, Apple or device pairing") {
+            legacyConnection
+          }
+        }
         Section("Choose what can leave this device") {
           Text("Approved daily sleep, HRV (SDNN), resting heart rate, respiratory rate, oxygen saturation, steps, exercise, stand minutes, active energy, VO₂ max and body measurements; workout types, times, duration, distance, energy and effort; versioned score history and its components.")
             .font(.caption)
@@ -127,6 +72,7 @@ struct HealthSyncSettingsView: View {
           }
         }
         Section("Status") {
+          if let origin { Link("Privacy & data retention", destination: origin.appending(path: "privacy")) }
           Text(cloud.status).font(.subheadline)
           if cloud.working { ProgressView() }
           if let date = cloud.lastUpload { LabeledContent("Last upload", value: date.formatted(date: .abbreviated, time: .shortened)) }
@@ -136,6 +82,7 @@ struct HealthSyncSettingsView: View {
     }
     .navigationTitle("Account & sync")
     .scrollContentBackground(.hidden).background(RoburStyle.background)
+    .task { await cloud.refreshAccountConfiguration() }
     .onAppear { detailed = cloud.detailedSamples; reviews = cloud.workoutReviews; accepted = cloud.enabled }
     .confirmationDialog("Delete all cloud health records?", isPresented: $deleting, titleVisibility: .visible) {
       Button("Delete cloud data and revoke devices", role: .destructive) { Task { await cloud.deleteCloudData(); accepted = false } }
@@ -143,4 +90,52 @@ struct HealthSyncSettingsView: View {
       Text("This removes your saved cloud health dataset and revokes connected devices. Your cloud training schedule and reviews are also deleted. Local Apple Health records and Robur reviews remain on this device. Backup copies expire under the service’s retention policy.")
     }
   }
+  private var legacyConnection: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Use an existing sign-in to keep your current history, then link a managed Robur account in Account & security.")
+        .font(.caption).foregroundStyle(.secondary)
+      TextField("Dashboard HTTPS address", text: $cloud.serverOrigin)
+        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(cloud.connected || cloud.working)
+      if let origin { Link("Open web dashboard", destination: origin) }
+      if !cloud.connected {
+        Button("Continue with existing Google account") { Task { await googleSignIn() } }
+          .disabled(!accepted || cloud.working || origin == nil)
+        TextField("One-use device code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled()
+        Button("Connect device code") { Task { await cloud.connect(code: code, detailed: detailed, reviews: reviews); code = "" } }
+          .disabled(!accepted || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || origin == nil || cloud.working)
+      }
+      SignInWithAppleButton(cloud.connected ? .continue : .signIn) { request in
+        request.requestedScopes = [.email]
+        if let appleNonce { request.nonce = SHA256.hash(data: Data(appleNonce.utf8)).map { String(format: "%02x", $0) }.joined() }
+      } onCompletion: { result in
+        let nonce = appleNonce; appleNonce = nil
+        Task {
+          defer { Task { appleNonce = try? await cloud.appleChallenge() } }
+          do {
+            let authorization = try result.get()
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let token = credential.identityToken, let nonce else { return }
+            await cloud.connectApple(identityToken: token, nonce: nonce, detailed: detailed, reviews: reviews)
+          } catch { signInError = error.localizedDescription }
+        }
+      }.signInWithAppleButtonStyle(.black).frame(height: 46)
+        .disabled(appleNonce == nil || (!cloud.connected && !accepted) || cloud.working)
+      if let signInError { Text(signInError).font(.caption).foregroundStyle(.red) }
+    }.padding(.vertical, 10).task { appleNonce = try? await cloud.appleChallenge() }
+  }
+  private func googleSignIn() async {
+    do {
+      let state = UUID().uuidString
+      let origin = try CloudHealthSync.origin(cloud.serverOrigin)
+      guard var url = URLComponents(url: origin.appending(path: "connect"), resolvingAgainstBaseURL: false) else { return }
+      url.queryItems = [URLQueryItem(name: "state", value: state)]
+      guard let startURL = url.url else { return }
+      let callback = try await authenticationSession.authenticate(using: startURL, callbackURLScheme: "robur")
+      let result = URLComponents(url: callback, resolvingAgainstBaseURL: false)
+      guard callback.host == "account", result?.queryItems?.first(where: { $0.name == "state" })?.value == state,
+        let code = result?.queryItems?.first(where: { $0.name == "code" })?.value else { return }
+      await cloud.connect(code: code, detailed: detailed, reviews: reviews)
+    } catch { signInError = error.localizedDescription }
+  }
+
 }

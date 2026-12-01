@@ -41,7 +41,8 @@ extension TrainingAnalysisWorker {
     let plottedGrain: Calendar.Component? = grain ?? (history.count > 180 ? .weekOfYear : nil)
     for metric in metrics {
       try Task.checkCancellation()
-      let values = MetricAnalytics.compare(series[metric] ?? [], scale: scale, calendar: calendar).filter { $0.date >= firstDay }
+      let source = (series[metric] ?? []).filter { scale != .relative || $0.date >= firstDay }
+      let values = MetricAnalytics.compare(source, scale: scale, calendar: calendar).filter { $0.date >= firstDay }
       var grouped: [AnalyticsReading] = []
       if let grain = plottedGrain {
         let buckets = Dictionary(grouping: values) { calendar.dateInterval(of: grain, for: $0.date)?.start ?? $0.date }

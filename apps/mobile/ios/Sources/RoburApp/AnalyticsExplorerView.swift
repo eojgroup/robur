@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 
 private enum ExplorerMode: String, CaseIterable, Identifiable {
-  case overlay = "Overlays", components = "Components", relationship = "Relationships"
+  case overlay = "Combined timeline", components = "Score contributions", relationship = "Relationships"
   var id: String { rawValue }
 }
 struct AnalyticsExplorerView: View {
@@ -12,8 +12,10 @@ struct AnalyticsExplorerView: View {
   @AppStorage("RoburStepsGoal") private var stepsGoal = 8_000.0
   @AppStorage("RoburExerciseGoal") private var exerciseGoal = 30.0
   @State private var mode: ExplorerMode = .overlay
-  @State private var chosen: [AnalyticsMetric] = [.recovery, .acuteLoad, .hrv, .sleep]
-  @State private var scale: AnalyticsScale = .percent
+  @State private var chosen: [AnalyticsMetric] = [.recovery, .trainingMinutes, .sleep, .hrv]
+  @State private var showMetricLibrary = false
+  @Environment(\.horizontalSizeClass) private var widthClass
+  @State private var scale: AnalyticsScale = .relative
   @State private var analysis: RecoveryAnalysis?
   @State private var chartData = AnalyticsChartData()
   @State private var dataRevision = 0
@@ -33,7 +35,7 @@ struct AnalyticsExplorerView: View {
   private var lowerBound: Date { healthKit.historyRange.startDate() ?? readings.values.compactMap { $0.first?.date }.min() ?? Date() }
   private var inspectionDate: Date { calendar.startOfDay(for: min(selected ?? Date(), Date())) }
   private var rawAllowed: Bool { Set(chosen.map(\.unit)).count <= 1 }
-  private var effectiveScale: AnalyticsScale { scale == .raw && !rawAllowed ? .percent : scale }
+  private var effectiveScale: AnalyticsScale { scale == .raw && !rawAllowed ? .relative : scale }
   private var grain: Calendar.Component? {
     let count = calendar.dateComponents([.day], from: lowerBound, to: Date()).day ?? 0
     return count > 1800 ? .month : count > 180 ? .weekOfYear : nil
@@ -51,20 +53,24 @@ struct AnalyticsExplorerView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          HealthOverviewView(compactOnly: true)
-          TrainingReportView()
           VStack(alignment: .leading, spacing: 14) {
             HistoryRangePicker()
-            Picker("Analysis", selection: $mode) { ForEach(ExplorerMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
-            if preparingCharts { ProgressView("Preparing charts…").font(.caption) }
-            switch mode {
-            case .overlay: overlay
-            case .components: componentsChart
-            case .relationship: relationship
+            chartPresets
+            ZStack {
+              switch mode {
+              case .overlay: overlay
+              case .components: componentsChart
+              case .relationship: relationship
+              }
+              if preparingCharts { ProgressView("Updating timeline…").padding(12).background(RoburStyle.surface, in: Capsule()) }
             }
-            if mode != .relationship { Toggle("Highlight notable periods", isOn: $showHighlights).font(.subheadline) }
+            inspector
+            chartProperties
           }.roburCard()
-          inspector
+          DisclosureGroup("Reports, scores & training details") {
+            HealthOverviewView(compactOnly: true)
+            TrainingReportView()
+          }.roburCard()
           if !visibleHighlights.isEmpty { highlightsList }
           NavigationLink { FitnessHistoryView(embedded: true) } label: { Label("Training timeline & individual charts", systemImage: "chart.xyaxis.line") }
           if !healthKit.authorizationRequested { HistoryPermissionView() }
@@ -81,49 +87,110 @@ struct AnalyticsExplorerView: View {
         .onChange(of: healthKit.analyticsWorkouts) { _, _ in recalculate() }
         .onChange(of: healthKit.fitnessReference) { _, _ in recalculate() }
         .onChange(of: journal.annotations) { _, _ in recalculate() }
+        .onChange(of: chosen) { _, _ in if !rawAllowed && scale == .raw { scale = .relative } }
         .onChange(of: maxHR) { _, _ in recalculate() }
         .onChange(of: stepsGoal) { _, _ in recalculate() }
         .onChange(of: exerciseGoal) { _, _ in recalculate() }
         .onChange(of: healthKit.historyRange) { _, _ in selected = nil; recalculate() }
         .onDisappear { analysisTask?.cancel() }
         .task(id: chartKey) { await prepareCharts() }
+        .sheet(isPresented: $showMetricLibrary) { metricLibrary }
+    }
+  }
+  private var presetValues: [(String, [AnalyticsMetric])] {
+    [("Balanced", [.recovery, .trainingMinutes, .sleep, .hrv]),
+     ("Training", [.trainingMinutes, .strengthMinutes, .appleEffort, .personalFeeling]),
+     ("Recovery", [.recovery, .sleep, .hrv, .restingHR]),
+     ("Health", [.steps, .cardio, .weight, .restingHR])]
+  }
+  private var chartPresets: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Your shared timeline").font(.title3.bold())
+        Spacer()
+        Button { showMetricLibrary = true } label: { Label("Metrics", systemImage: "plus.circle") }.font(.subheadline)
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(presetValues, id: \.0) { preset in
+            Button { chosen = preset.1; mode = .overlay } label: {
+              Text(preset.0).font(.subheadline.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 9)
+                .background(chosen == preset.1 ? RoburStyle.orange : RoburStyle.background, in: Capsule())
+                .foregroundStyle(chosen == preset.1 ? RoburStyle.surface : RoburStyle.ink)
+            }.buttonStyle(.plain).accessibilityAddTraits(chosen == preset.1 ? .isSelected : [])
+          }
+        }
+      }
     }
   }
   private var overlay: some View {
     let chartPoints = plotted
-    return VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Menu {
-          ForEach(AnalyticsMetric.allCases) { metric in
-            Toggle(metric.title, isOn: Binding(get: { chosen.contains(metric) }, set: { enabled in
-              if enabled && chosen.count < 6 { chosen.append(metric) } else if !enabled { chosen.removeAll { $0 == metric } }
-            })).disabled(!chosen.contains(metric) && chosen.count >= 6)
-          }
-        } label: { Label("Metrics · \(chosen.count)/6", systemImage: "slider.horizontal.3") }
-        Spacer()
-        Picker("Scale", selection: $scale) {
-          Text("% baseline").tag(AnalyticsScale.percent)
-          Text("Std deviations").tag(AnalyticsScale.zScore)
-          if rawAllowed { Text("Raw units").tag(AnalyticsScale.raw) }
-        }.labelsHidden().onChange(of: chosen) { _, _ in if !rawAllowed && scale == .raw { scale = .percent } }
-      }
-      if chartPoints.isEmpty { ContentUnavailableView("Choose metrics with recorded history", systemImage: "chart.xyaxis.line", description: Text("Baseline views need at least 7 prior recorded dates. Raw units can show a single measure immediately.")) }
-      else {
+    return VStack(alignment: .leading, spacing: 8) {
+      if chartPoints.isEmpty {
+        ContentUnavailableView("Your timeline starts here", systemImage: "chart.xyaxis.line", description: Text("Connect your account or Apple Health, then choose the metrics you want to explore."))
+          .frame(height: widthClass == .regular ? 420 : 310)
+      } else {
         Chart {
           if showHighlights { bands }
           ForEach(chartPoints) { point in
             LineMark(x: .value("Date", point.date), y: .value("Value", point.value), series: .value("Segment", "\(point.metric.rawValue)-\(point.segment)"))
-              .foregroundStyle(by: .value("Metric", point.metric.title))
+              .foregroundStyle(by: .value("Metric", point.metric.title)).lineStyle(StrokeStyle(lineWidth: 2.5))
           }
-          if let selected { RuleMark(x: .value("Selected", selected)).foregroundStyle(.secondary) }
+          ForEach(chartPoints.filter { chartPoints.count < 50 || calendar.isDate($0.date, inSameDayAs: inspectionDate) }) { point in
+            PointMark(x: .value("Date", point.date), y: .value("Value", point.value))
+              .foregroundStyle(by: .value("Metric", point.metric.title)).symbolSize(24)
+          }
+          if let selected { RuleMark(x: .value("Selected", selected)).foregroundStyle(RoburStyle.ink.opacity(0.35)).lineStyle(StrokeStyle(dash: [4, 4])) }
         }.chartForegroundStyleScale(domain: chosen.map(\.title), range: chosen.map { MetricColors.color($0.rawValue) })
-          .chartYScale(domain: overlayDomain(chartPoints)).chartYAxisLabel(effectiveScale == .raw ? chosen.first?.unit ?? "" : effectiveScale == .percent ? "% from baseline" : "standard deviations")
-          .chartXSelection(value: $selected).frame(height: 310)
+          .chartLegend(.hidden).chartYScale(domain: effectiveScale == .relative ? -5...105 : overlayDomain(chartPoints))
+          .chartYAxisLabel(effectiveScale == .relative ? "Relative range" : effectiveScale == .raw ? chosen.first?.unit ?? "" : effectiveScale == .percent ? "% from baseline" : "standard deviations")
+          .chartXSelection(value: $selected).frame(height: widthClass == .regular ? 440 : 330)
       }
-      Text(effectiveScale == .raw ? "Raw readings share the same unit. Missing observations remain missing." : "Each metric uses its own preceding 30-day baseline, excluding today, with at least 7 recorded dates. Missing readings are excluded.")
+      Text(effectiveScale == .relative ? "Each line shows its own low-to-high range in this period. Compare patterns; original values appear below. Higher does not always mean better." : effectiveScale == .raw ? "Recorded readings share the same unit. Missing observations stay empty." : "Compared with each metric’s preceding 30 days, excluding today; at least 7 recorded dates are needed.")
         .font(.caption).foregroundStyle(.secondary)
-      if let grain { Text(grain == .month ? "Monthly means for long history; inspect raw daily readings below." : "Weekly means for long history; inspect raw daily readings below.").font(.caption).foregroundStyle(.secondary) }
+      Text("Touch and drag across the chart to inspect a day.").font(.caption).foregroundStyle(.secondary)
     }
+  }
+  private var metricLibrary: some View {
+    NavigationStack {
+      List {
+        Section { Text("All your analytics use this timeline. Choose up to six lines so each stays readable.").font(.subheadline).foregroundStyle(.secondary) }
+        ForEach(["Recovery & fitness", "Training", "Muscle groups", "Health & activity"], id: \.self) { group in
+          Section(group) {
+            ForEach(AnalyticsMetric.allCases.filter { $0.group == group }) { metric in
+              Toggle(isOn: Binding(get: { chosen.contains(metric) }, set: { enabled in
+                if enabled && chosen.count < 6 { chosen.append(metric) }
+                else if !enabled { chosen.removeAll { $0 == metric } }
+              })) {
+                HStack {
+                  Circle().fill(MetricColors.color(metric.rawValue)).frame(width: 8, height: 8)
+                  VStack(alignment: .leading) {
+                    Text(metric.title)
+                    Text(readings[metric]?.isEmpty == false ? "\(readings[metric]?.count ?? 0) recorded days" : "No recorded data").font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+              }.disabled(!chosen.contains(metric) && chosen.count >= 6)
+            }
+          }
+        }
+      }.navigationTitle("Build your view").toolbar { Button("Done") { showMetricLibrary = false } }
+    }
+  }
+  private var chartProperties: some View {
+    DisclosureGroup("Chart settings & analysis") {
+      VStack(alignment: .leading, spacing: 12) {
+        Picker("View", selection: $mode) { ForEach(ExplorerMode.allCases) { Text($0.rawValue).tag($0) } }
+        Picker("Comparison", selection: $scale) {
+          Text("Relative range").tag(AnalyticsScale.relative)
+          Text("Personal baseline").tag(AnalyticsScale.percent)
+          Text("Standard deviations").tag(AnalyticsScale.zScore)
+          if rawAllowed { Text("Recorded units").tag(AnalyticsScale.raw) }
+        }
+        Toggle("Highlight notable periods", isOn: $showHighlights)
+        Text("Missing dates remain empty. Baseline comparisons need seven prior recorded days. Scoring: \(analysis?.methodologyVersion ?? RecoveryAnalysis.version).")
+          .font(.caption).foregroundStyle(.secondary)
+      }.padding(.top, 12)
+    }.font(.subheadline)
   }
   private func overlayDomain(_ points: [AnalyticsPlotPoint]) -> ClosedRange<Double> {
     let low = min(0, points.map(\.value).min() ?? 0), high = max(1, points.map(\.value).max() ?? 1)
@@ -184,7 +251,11 @@ struct AnalyticsExplorerView: View {
   }
   private var inspector: some View {
     VStack(alignment: .leading, spacing: 12) {
-      DatePicker("Inspect date", selection: Binding(get: { inspectionDate }, set: { selected = $0 }), in: ...Date(), displayedComponents: .date)
+      HStack {
+        Text(selected == nil ? "Latest day" : "Selected day").font(.caption).foregroundStyle(.secondary)
+        Spacer()
+        DatePicker("Inspect date", selection: Binding(get: { inspectionDate }, set: { selected = $0 }), in: ...Date(), displayedComponents: .date).labelsHidden()
+      }
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 16) {
         ForEach(chosen) { metric in
           let reading = readingsByDate[metric]?[inspectionDate]
@@ -197,7 +268,21 @@ struct AnalyticsExplorerView: View {
       ForEach(visibleHighlights.filter { $0.start <= inspectionDate && $0.end >= inspectionDate }) { event in
         Text("\(event.title): \(event.detail)").font(.caption).foregroundStyle(.secondary)
       }
-    }.roburCard()
+      let sessions = healthKit.analyticsWorkouts.filter { calendar.isDate($0.start, inSameDayAs: inspectionDate) }
+      if !sessions.isEmpty {
+        DisclosureGroup("\(sessions.count) workout\(sessions.count == 1 ? "" : "s") on this day") {
+          ForEach(sessions) { workout in
+            VStack(alignment: .leading, spacing: 4) {
+              Label(workout.title, systemImage: workout.symbol).font(.subheadline.weight(.medium))
+              Text("\(Int(workout.minutes)) min · Apple effort \(workout.appleEffort.map { String(format: "%.1f", $0) } ?? "—")/10").font(.caption)
+              if let review = journal.annotations[workout.id], !review.muscles.isEmpty {
+                Text(MuscleGroup.allCases.filter { review.muscles.contains($0) }.map(\.rawValue).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+              }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+          }
+        }.font(.subheadline)
+      }
+    }.padding(.vertical, 8)
   }
   private var highlightsList: some View {
     DisclosureGroup("\(visibleHighlights.count) notable periods") {
@@ -215,7 +300,6 @@ struct AnalyticsExplorerView: View {
   }
   private func prepareCharts() async {
     preparingCharts = true
-    chartData = AnalyticsChartData()
     let result = try? await TrainingAnalysisWorker.shared.charts(series: readings, history: analysis?.history ?? [],
       metrics: chosen, scale: effectiveScale, start: lowerBound, grain: grain, fitness: fitness, x: metricA, y: metricB, lag: lag)
     guard !Task.isCancelled else { return }

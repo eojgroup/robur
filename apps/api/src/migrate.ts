@@ -33,9 +33,24 @@ try {
     const database = await client.query<{ name: string }>("select current_database() as name");
     await client.query(`grant connect on database "${database.rows[0].name.replaceAll('"', '""')}" to ${quoted}`);
     await client.query(`grant usage on schema public to ${quoted}`);
-    await client.query(`grant select,insert,update,delete on health_account,health_pairing,health_sync_device,health_record,account_event,account_identity,auth_challenge to ${quoted}`);
+    await client.query(`grant select,insert,update,delete on health_account,health_pairing,health_sync_device,health_record,account_event,account_identity,auth_challenge,auth_flow,account_profile to ${quoted}`);
     await client.query(`grant select on health_daily_aggregate to ${quoted}`);
     await client.query(`revoke all on robur_schema_migration from ${quoted}`);
     console.log("Application database role restricted to health dataset DML.");
+  }
+  if (process.env.IDENTITY_DATABASE_URL) {
+    const identity = new pg.Client({connectionString:process.env.IDENTITY_DATABASE_URL});
+    await identity.connect();
+    try {
+      await identity.query("alter role robur_identity nocreatedb nocreaterole");
+      await identity.query("revoke cloudsqlsuperuser from robur_identity");
+      await identity.query("revoke create on schema public from public");
+      await identity.query("revoke connect on database robur_identity from public");
+      await identity.query("grant connect on database robur_identity to robur_identity");
+      await identity.query("grant usage,create on schema public to robur_identity");
+      // Neither runtime can enter the other application's database through PUBLIC.
+      await client.query("revoke connect on database robur from public");
+      console.log("Identity database role isolated from Health storage.");
+    } finally { await identity.end(); }
   }
 } finally { await client.end(); }

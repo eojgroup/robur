@@ -423,6 +423,8 @@ extension HealthKitClient {
     fitnessReadings = previewReadings
     localDailyMetrics = previewDays
     profile = previewProfile
+    rebuildAccountDays()
+    rebuildAccountWorkouts()
   }
   #endif
 

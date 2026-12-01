@@ -3,9 +3,9 @@ name: Deploy Robur health cloud
 on:
   push:
     branches: [main]
-    paths: ["apps/api/**", "apps/web/**", "packages/**", "infra/gcp/cloud-run/**", "infra/gcp/sql/**", "infra/cloudbuild-health.yaml", ".github/workflows/cloud-run-deploy.yml", "pnpm-lock.yaml", "package.json", "infra/scripts/check-health-plan*"]
+    paths: ["apps/api/**", "apps/web/**", "packages/**", "infra/gcp/cloud-run/**", "infra/keycloak/**", "infra/gcp/sql/**", "infra/cloudbuild-health.yaml", ".github/workflows/cloud-run-deploy.yml", "pnpm-lock.yaml", "package.json", "infra/scripts/check-health-plan*"]
   pull_request:
-    paths: ["apps/api/**", "apps/web/**", "packages/**", "infra/gcp/cloud-run/**", "infra/gcp/sql/**", "infra/cloudbuild-health.yaml", ".github/workflows/cloud-run-deploy.yml", "pnpm-lock.yaml", "package.json", "infra/scripts/check-health-plan*"]
+    paths: ["apps/api/**", "apps/web/**", "packages/**", "infra/gcp/cloud-run/**", "infra/keycloak/**", "infra/gcp/sql/**", "infra/cloudbuild-health.yaml", ".github/workflows/cloud-run-deploy.yml", "pnpm-lock.yaml", "package.json", "infra/scripts/check-health-plan*"]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,7 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: python3 infra/scripts/check-health-plan_test.py
+      - run: python3 infra/keycloak/bootstrap_test.py
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.8.5
@@ -63,6 +64,7 @@ jobs:
       TF_VAR_enable_public_service: true
       TF_VAR_apple_web_client_id: ${{ vars.APPLE_WEB_CLIENT_ID }}
       TF_VAR_google_web_client_id: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      IDENTITY_IMAGE_REPOSITORY: europe-west2-docker.pkg.dev/robur-505508/robur-app/robur-identity
       IMAGE_REPOSITORY: europe-west2-docker.pkg.dev/robur-505508/robur-app/robur-api
     steps:
       - uses: actions/checkout@v7
@@ -97,6 +99,8 @@ jobs:
           current_image="$(gcloud run services describe robur-health --project "$PROJECT_ID" --region "$REGION" --format='value(spec.template.spec.containers[0].image)')"
           test -n "$current_image"
           export TF_VAR_container_image="$current_image"
+          identity_image="$(gcloud run services describe robur-identity --project "$PROJECT_ID" --region "$REGION" --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)"
+          if [[ -n "$identity_image" ]]; then export TF_VAR_identity_container_image="$identity_image"; fi
           terraform -chdir=infra/gcp/cloud-run plan -lock-timeout=5m -out="$RUNNER_TEMP/preflight.tfplan"
           terraform -chdir=infra/gcp/cloud-run show -json "$RUNNER_TEMP/preflight.tfplan" > "$RUNNER_TEMP/preflight.json"
           python3 infra/scripts/check-health-plan.py "$RUNNER_TEMP/preflight.json"
@@ -116,13 +120,26 @@ jobs:
           tags: ${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Build dedicated Robur identity image
+        id: identity_image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: infra/keycloak/Dockerfile
+          push: true
+          tags: ${{ env.IDENTITY_IMAGE_REPOSITORY }}:${{ github.sha }}
+          cache-from: type=gha,scope=identity
+          cache-to: type=gha,scope=identity,mode=max
       - name: Pin image and review complete deployment
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          IDENTITY_IMAGE_DIGEST: ${{ steps.identity_image.outputs.digest }}
         run: |
           set -euo pipefail
           export TF_VAR_container_image="$IMAGE_REPOSITORY@$IMAGE_DIGEST"
+          export TF_VAR_identity_container_image="$IDENTITY_IMAGE_REPOSITORY@$IDENTITY_IMAGE_DIGEST"
           echo "TF_VAR_container_image=$TF_VAR_container_image" >> "$GITHUB_ENV"
+          echo "TF_VAR_identity_container_image=$TF_VAR_identity_container_image" >> "$GITHUB_ENV"
           terraform -chdir=infra/gcp/cloud-run plan -lock-timeout=5m -out="$RUNNER_TEMP/release.tfplan"
           terraform -chdir=infra/gcp/cloud-run show -json "$RUNNER_TEMP/release.tfplan" > "$RUNNER_TEMP/release.json"
           python3 infra/scripts/check-health-plan.py "$RUNNER_TEMP/release.json"
@@ -134,6 +151,35 @@ jobs:
           python3 infra/scripts/check-health-plan.py "$RUNNER_TEMP/migration.json"
           terraform -chdir=infra/gcp/cloud-run apply -lock-timeout=5m "$RUNNER_TEMP/migration.tfplan"
           gcloud run jobs execute robur-health-migrate --project "$PROJECT_ID" --region "$REGION" --wait
+      - name: Prepare dedicated identity before application rollout
+        run: |
+          set -euo pipefail
+          terraform -chdir=infra/gcp/cloud-run plan -lock-timeout=5m -target=google_cloud_run_v2_service_iam_member.identity_web -out="$RUNNER_TEMP/identity.tfplan"
+          terraform -chdir=infra/gcp/cloud-run show -json "$RUNNER_TEMP/identity.tfplan" > "$RUNNER_TEMP/identity.json"
+          python3 infra/scripts/check-health-plan.py "$RUNNER_TEMP/identity.json"
+          terraform -chdir=infra/gcp/cloud-run apply -lock-timeout=5m "$RUNNER_TEMP/identity.tfplan"
+      - name: Configure and verify dedicated account server
+        env:
+          KEYCLOAK_URL: https://robur-identity-112122569407.europe-west2.run.app
+          GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+          KEYCLOAK_GOOGLE_CLIENT_SECRET: ${{ secrets.KEYCLOAK_GOOGLE_CLIENT_SECRET }}
+          KEYCLOAK_APPLE_CLIENT_ID: ${{ secrets.KEYCLOAK_APPLE_CLIENT_ID }}
+          KEYCLOAK_APPLE_TEAM_ID: ${{ secrets.KEYCLOAK_APPLE_TEAM_ID }}
+          KEYCLOAK_APPLE_KEY_ID: ${{ secrets.KEYCLOAK_APPLE_KEY_ID }}
+          KEYCLOAK_APPLE_PRIVATE_KEY: ${{ secrets.KEYCLOAK_APPLE_PRIVATE_KEY }}
+          KEYCLOAK_SMTP_HOST: ${{ secrets.KEYCLOAK_SMTP_HOST }}
+          KEYCLOAK_SMTP_PORT: ${{ secrets.KEYCLOAK_SMTP_PORT }}
+          KEYCLOAK_SMTP_FROM: ${{ secrets.KEYCLOAK_SMTP_FROM }}
+          KEYCLOAK_SMTP_USER: ${{ secrets.KEYCLOAK_SMTP_USER }}
+          KEYCLOAK_SMTP_PASSWORD: ${{ secrets.KEYCLOAK_SMTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCLOAK_BOOTSTRAP_PASSWORD="$(gcloud secrets versions access latest --secret=robur-health-identity-bootstrap --project "$PROJECT_ID")"
+          KEYCLOAK_PROVISIONER_SECRET="$(gcloud secrets versions access latest --secret=robur-health-identity-provisioner --project "$PROJECT_ID")"
+          echo "::add-mask::$KEYCLOAK_BOOTSTRAP_PASSWORD"
+          echo "::add-mask::$KEYCLOAK_PROVISIONER_SECRET"
+          export KEYCLOAK_BOOTSTRAP_PASSWORD KEYCLOAK_PROVISIONER_SECRET
+          python3 infra/keycloak/bootstrap.py
       - name: Apply infrastructure and release application
         run: |
           set -euo pipefail
@@ -157,6 +203,13 @@ jobs:
             [[ "$status" == "401" ]] || { echo "Health authentication boundary failed: $status" >&2; exit 1; }
           done
           echo "Deployed [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) to $origin" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify real managed account login and logout
+        run: |
+          set -euo pipefail
+          KEYCLOAK_PROVISIONER_SECRET="$(gcloud secrets versions access latest --secret=robur-health-identity-provisioner --project "$PROJECT_ID")"
+          echo "::add-mask::$KEYCLOAK_PROVISIONER_SECRET"
+          export KEYCLOAK_PROVISIONER_SECRET
+          python3 infra/keycloak/smoke.py
       - name: Verify real PostgreSQL using temporary synthetic records
         run: |
           gcloud run jobs create "$SMOKE_JOB" --project "$PROJECT_ID" --region "$REGION" \
@@ -174,4 +227,4 @@ jobs:
           fi
       - name: Remove private Terraform plans
         if: always()
-        run: rm -f "$RUNNER_TEMP/"{preflight,release,migration,final}.{tfplan,json}
+        run: rm -f "$RUNNER_TEMP/"{preflight,release,migration,identity,final}.{tfplan,json}

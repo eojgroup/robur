@@ -9,16 +9,17 @@ import type { FitnessStore } from "./db.js";
 import { createAuthenticator, tokenHash, type Authenticator, type Principal } from "./auth.js";
 import { HttpError, object, parseConsent, parseSyncBatch, text } from "./health-cloud.js";
 
+import { registerManagedAccounts, type KeycloakBroker, sessionToken, assertSessionOrigin } from "./managed-auth.js";
 import { AppleIdentityVerifier } from "./apple-auth.js";
 import { parseAccountEvents } from "./account-events.js";
 
-export function createServer(config: ApiConfig, store: FitnessStore, authenticate: Authenticator = createAuthenticator(config.googleWebClientId, store)): Express {
+export function createServer(config: ApiConfig, store: FitnessStore, authenticate: Authenticator = createAuthenticator(config.googleWebClientId, store), managedBroker?:KeycloakBroker): Express {
   const app = express();
   const apple = new AppleIdentityVerifier();
   app.use(compression({ threshold: 1024, level: 4 }));
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin, methods: ["GET", "POST", "DELETE"], allowedHeaders: ["Authorization", "Content-Type"] }));
+  if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin, credentials:true, methods: ["GET", "POST", "DELETE"], allowedHeaders: ["Authorization", "Content-Type"] }));
   app.use((_req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -27,6 +28,7 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
     next();
   });
   app.use(express.json({ limit: "4mb" }));
+  app.use(express.urlencoded({extended:false,limit:"32kb"}));
 
   const buckets = new Map<string, { count: number; reset: number }>();
   function rateLimit(key: string, limit: number) {
@@ -38,16 +40,19 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
   }
   const auth: RequestHandler = async (req, res, next) => {
     try {
-      const header = req.header("authorization") ?? "";
-      if (!/^Bearer \S+$/.test(header)) throw new HttpError(401, "Sign in or pair your device to continue.");
+      assertSessionOrigin(req,config);
+      const token=sessionToken(req,config);
+      if(!token) throw new HttpError(401,"Sign in or pair your device to continue.");
       rateLimit(`auth:${req.ip}`, 180);
-      const principal = await authenticate(header.slice(7));
+      const principal = await authenticate(token);
       rateLimit(`owner:${principal.ownerId}`, 240);
       res.locals.principal = principal;
       next();
     } catch (error) { next(error); }
   };
   const principal = (res: express.Response) => res.locals.principal as Principal;
+
+  registerManagedAccounts(app,config,store,authenticate,auth,managedBroker);
 
   // Keep legacy Kubernetes aliases; Cloud Run reserves some *z URL paths.
   app.get(["/api/status/live", "/healthz"], (_req, res) => { res.status(200).json({ ok: true, service: "robur-api" }); });
@@ -56,7 +61,7 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
     catch { res.status(503).json({ ok: false }); }
   });
   app.get("/api/config", (_req, res) => {
-    res.json({ googleWebClientId: config.googleWebClientId ?? null, appleWebClientId: config.appleWebClientId ?? null, consentVersion: "health-sync-v1", schemaVersion: 1 });
+    res.json({ googleWebClientId: config.googleWebClientId ?? null, appleWebClientId: config.appleWebClientId ?? null, consentVersion: "health-sync-v1", schemaVersion: 1, managedAccounts:!!(config.oidcIssuer&&config.oidcClientId), signInUrl:config.oidcIssuer&&config.oidcClientId?"/api/auth/oidc/start":null });
   });
   app.post("/api/auth/apple/challenge", async (req,res,next)=>{
     try { rateLimit(`apple:${req.ip}`,10);res.json(await store.appleChallenge()); } catch(error) {next(error);}
@@ -69,9 +74,9 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
       const subject=await apple.verify(text(req.body.identityToken,"identityToken",16000),req.body.platform==="web"?config.appleWebClientId??"":"com.eojgroup.robur",tokenHash(nonce));
       let owner:string|undefined;
       if(req.body.link===true) {
-        const header=req.header("authorization")??"";
-        if(!/^Bearer \S+$/.test(header))throw new HttpError(401,"Sign in before linking an Apple ID.");
-        owner=(await authenticate(header.slice(7))).ownerId;
+        assertSessionOrigin(req,config);
+        const token=sessionToken(req,config);if(!token)throw new HttpError(401,"Sign in before linking an Apple ID.");
+        owner=(await authenticate(token)).ownerId;
       }
       const sourceId=req.body.platform==="web"?"apple-web":text(req.body.sourceDeviceId,"sourceDeviceId");
       if(req.body.platform==="native"&&!/^[0-9a-f-]{36}$/i.test(sourceId))throw new HttpError(400,"Invalid device identifier.");
@@ -91,7 +96,7 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
   app.post("/api/pairings", auth, async (_req, res, next) => {
     try {
       const identity = principal(res);
-      if (identity.kind !== "google" && identity.kind !== "apple") throw new HttpError(403, "Create pairing codes from your signed-in web account.");
+      if (identity.kind !== "google" && identity.kind !== "apple" && identity.kind !== "oidc") throw new HttpError(403, "Create pairing codes from your signed-in web account.");
       rateLimit(`new-pair:${identity.ownerId}`, 5);
       res.status(201).json(await store.createPairing(identity.ownerId));
     } catch (error) { next(error); }
@@ -129,7 +134,7 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
     try {
       const identity = principal(res);
       if (identity.kind !== "device") throw new HttpError(403, "Disconnect this device using its own connection.");
-      await store.revokeDevice(identity.ownerId, tokenHash(req.header("authorization")!.slice(7)));
+      await store.revokeDevice(identity.ownerId, tokenHash(sessionToken(req,config)!));
       res.status(204).end();
     } catch (error) { next(error); }
   });

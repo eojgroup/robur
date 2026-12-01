@@ -22,7 +22,7 @@ export function AppleSignIn({clientId,token,onToken,link=false}:{clientId:string
    window.AppleID.auth.init({clientId,scope:"email",redirectURI:`${window.location.origin}/auth/apple/callback`,state:challenge.state,nonce:challenge.hash,usePopup:true});
    const result=await window.AppleID.auth.signIn();
    if(result.authorization.state!==challenge.state)throw Error("Apple sign-in state mismatch. Reload and retry.");
-   const response=await fetch("/api/auth/apple/session",{method:"POST",headers:{"Content-Type":"application/json",...(link&&token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify({identityToken:result.authorization.id_token,nonce:challenge.nonce,platform:"web",link})});
+   const response=await fetch("/api/auth/apple/session",{method:"POST",headers:{"Content-Type":"application/json",...(link&&token&&token!=="cookie"?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify({identityToken:result.authorization.id_token,nonce:challenge.nonce,platform:"web",link})});
    const data=await response.json() as {deviceToken?:string;error?:string};
    if(!response.ok||!data.deviceToken)throw Error(data.error??"Apple sign-in failed. Reload and retry.");
    onToken(data.deviceToken);

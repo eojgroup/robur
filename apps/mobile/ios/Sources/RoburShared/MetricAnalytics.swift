@@ -3,6 +3,8 @@ import Foundation
 enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
   case recovery, fitness, acuteLoad, chronicLoad, sleep, hrv, restingHR, respiratoryRate, oxygen
   case steps, exercise, stand, energy, cardio, weight, bodyFat, bmi, appleLoad, trainingMinutes, appleEffort, personalFeeling
+  case enduranceMinutes, strengthMinutes, mobilityMinutes, sportMinutes
+  case muscleChest, muscleBack, muscleShoulders, muscleArms, muscleCore, muscleQuads, muscleHamstrings, muscleGlutes, muscleCalves
   var id: String { rawValue }
   var title: String {
     switch self {
@@ -23,6 +25,11 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .weight: return "Weight"
     case .bodyFat: return "Body fat"
     case .bmi: return "BMI"
+    case .enduranceMinutes: return "Endurance training"
+    case .strengthMinutes: return "Strength training"
+    case .mobilityMinutes: return "Mobility training"
+    case .sportMinutes: return "Sport training"
+    case .muscleChest, .muscleBack, .muscleShoulders, .muscleArms, .muscleCore, .muscleQuads, .muscleHamstrings, .muscleGlutes, .muscleCalves: return "\(muscle?.rawValue ?? "Muscle") sessions"
     case .trainingMinutes: return "Training duration"
     case .appleEffort: return "Apple effort"
     case .personalFeeling: return "Your feeling"
@@ -33,7 +40,8 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .recovery, .fitness: return "/100"
     case .acuteLoad, .chronicLoad: return "AU/day"
-    case .sleep, .exercise, .stand, .trainingMinutes: return "min"
+    case .sleep, .exercise, .stand, .trainingMinutes, .enduranceMinutes, .strengthMinutes, .mobilityMinutes, .sportMinutes: return "min"
+    case .muscleChest, .muscleBack, .muscleShoulders, .muscleArms, .muscleCore, .muscleQuads, .muscleHamstrings, .muscleGlutes, .muscleCalves: return "sessions"
     case .appleEffort, .personalFeeling: return "/10"
     case .hrv: return "ms"
     case .restingHR: return "bpm"
@@ -46,6 +54,35 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .bmi: return "kg/m²"
     case .appleLoad: return "AU"
     }
+  }
+  var muscle: MuscleGroup? {
+    switch self {
+    case .muscleChest: return .chest
+    case .muscleBack: return .back
+    case .muscleShoulders: return .shoulders
+    case .muscleArms: return .arms
+    case .muscleCore: return .core
+    case .muscleQuads: return .quads
+    case .muscleHamstrings: return .hamstrings
+    case .muscleGlutes: return .glutes
+    case .muscleCalves: return .calves
+    default: return nil
+    }
+  }
+  var trainingCategory: TrainingCategory? {
+    switch self {
+    case .enduranceMinutes: return .endurance
+    case .strengthMinutes: return .strength
+    case .mobilityMinutes: return .mobility
+    case .sportMinutes: return .sport
+    default: return nil
+    }
+  }
+  var group: String {
+    if muscle != nil { return "Muscle groups" }
+    if trainingCategory != nil || [.trainingMinutes,.appleLoad,.appleEffort,.personalFeeling].contains(self) { return "Training" }
+    if [.recovery,.fitness,.acuteLoad,.chronicLoad,.sleep,.hrv,.restingHR].contains(self) { return "Recovery & fitness" }
+    return "Health & activity"
   }
   var dailyKey: KeyPath<DailyHealthMetrics, Double?>? {
     switch self {
@@ -68,7 +105,7 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum AnalyticsScale: String, CaseIterable, Identifiable, Sendable {
-  case percent = "% from baseline", zScore = "Standard deviations", raw = "Raw units"
+  case relative = "Relative range", percent = "% from baseline", zScore = "Standard deviations", raw = "Raw units"
   var id: String { rawValue }
 }
 struct AnalyticsReading: Identifiable, Equatable, Sendable {
@@ -110,6 +147,15 @@ enum MetricAnalytics {
         for day in days.sorted(by: { $0.date < $1.date }) where day.date <= now {
           if let value = day[keyPath: key], value.isFinite, value >= 0 { values[calendar.startOfDay(for: day.date)] = value }
         }
+      } else if metric.muscle != nil || metric.trainingCategory != nil {
+        var seen: Set<String> = []
+        for workout in workouts where workout.end <= now && seen.insert(workout.id).inserted {
+          if let muscle = metric.muscle, annotations[workout.id]?.muscles.contains(muscle) == true {
+            values[calendar.startOfDay(for: workout.start), default: 0] += 1
+          } else if let category = metric.trainingCategory, workout.activityType.category == category, workout.minutes.isFinite, workout.minutes > 0 {
+            values[calendar.startOfDay(for: workout.start), default: 0] += workout.minutes
+          }
+        }
       } else if [.trainingMinutes, .appleEffort, .personalFeeling].contains(metric) {
         var observations: [Date: [Double]] = [:], seen: Set<String> = []
         for workout in workouts where workout.end <= now && workout.minutes.isFinite && workout.minutes > 0 && seen.insert(workout.id).inserted {
@@ -148,6 +194,10 @@ enum MetricAnalytics {
     var unique: [Date: AnalyticsReading] = [:]
     for reading in readings where reading.value.isFinite { unique[calendar.startOfDay(for: reading.date)] = reading }
     let sorted = unique.values.sorted { $0.date < $1.date }
+    if scale == .relative {
+      let low = sorted.map(\.value).min() ?? 0, high = sorted.map(\.value).max() ?? 0
+      return sorted.map { .init(date: $0.date, value: high == low ? 50 : ($0.value - low) / (high - low) * 100, raw: $0.value, baseline: nil, observations: sorted.count) }
+    }
     var result: [AnalyticsComparedReading] = [], start = 0, sum = 0.0, squared = 0.0
     for (index, point) in sorted.enumerated() {
       let lower = calendar.date(byAdding: .day, value: -30, to: point.date) ?? point.date
@@ -156,6 +206,7 @@ enum MetricAnalytics {
       let variance = count > 0 ? max(0, squared / Double(count) - baseline * baseline) : 0
       let value: Double?
       switch scale {
+      case .relative: value = nil // Handled over the complete selected range above.
       case .raw: value = point.value
       case .percent: value = count >= 7 && baseline != 0 ? (point.value / baseline - 1) * 100 : nil
       case .zScore:

@@ -8,7 +8,17 @@ import { eventWins } from "./account-events.js";
 const { Pool } = pg;
 interface Pairing { code: string; expiresAt: string }
 interface PairedDevice { deviceToken: string; expiresAt: string; userId: string }
+export interface AccountProfile { displayName:string; timeZone:string }
+export interface AccountSession { id:string; deviceName:string; createdAt:string; expiresAt:string; sourceDeviceId:string }
 export interface FitnessStore {
+  saveFlow(id:string,payload:Record<string,unknown>,ttlSeconds:number):Promise<void>;
+  takeFlow(id:string):Promise<Record<string,unknown>|null>;
+  oidcSession(subject:string,sid:string,sourceId:string,deviceName:string,linkOwner?:string):Promise<PairedDevice>;
+  revokeOidcSession(sid:string):Promise<void>;
+  profile(owner:string,value?:AccountProfile):Promise<AccountProfile>;
+  sessions(owner:string):Promise<AccountSession[]>;
+  revokeSessions(owner:string,id?:string):Promise<void>;
+  identities(owner:string):Promise<string[]>;
   appleChallenge(): Promise<{nonce:string}>;
   appleSession(subject:string,nonceHash:string,sourceId:string,deviceName:string,linkOwner?:string):Promise<PairedDevice>;
   accountEvents(owner: string, events?: AccountEvent[]): Promise<AccountEvent[]>;
@@ -39,6 +49,29 @@ function compactRecord(record: HealthRecord): HealthRecord {
 
 /** Explicit local/test adapter; production startup rejects a missing database URL. */
 export class InMemoryFitnessStore implements FitnessStore {
+  private readonly flows = new Map<string,{payload:Record<string,unknown>;expires:number}>();
+  private readonly profiles = new Map<string,AccountProfile>();
+  private readonly oidcIdentities = new Map<string,string>();
+  async saveFlow(id:string,payload:Record<string,unknown>,ttlSeconds:number) {
+    for(const [key,value] of this.flows)if(value.expires<Date.now())this.flows.delete(key);
+    this.flows.set(tokenHash(id),{payload:structuredClone(payload),expires:Date.now()+ttlSeconds*1000});
+  }
+  async takeFlow(id:string) { const key=tokenHash(id),flow=this.flows.get(key);this.flows.delete(key);return flow&&flow.expires>Date.now()?flow.payload:null; }
+  async oidcSession(subject:string,sid:string,sourceId:string,deviceName:string,linkOwner?:string) {
+    const prior=this.oidcIdentities.get(subject);if(prior&&linkOwner&&prior!==linkOwner)throw new HttpError(409,"This identity is linked to another Robur account.");
+    const owner=prior??linkOwner??`oidc:${tokenHash(subject)}`;this.oidcIdentities.set(subject,owner);
+    const deviceToken=`rbr_${randomBytes(32).toString("base64url")}`,expiresAt=new Date(Date.now()+30*86400000).toISOString();
+    this.devices.set(tokenHash(deviceToken),{ownerId:owner,kind:sourceId==="oidc-web"?"oidc":"device",sourceDeviceId:sourceId,expiresAt,deviceName,createdAt:new Date().toISOString(),oidcSessionId:sid});
+    return {deviceToken,expiresAt,userId:owner};
+  }
+  async revokeOidcSession(sid:string){for(const [id,value] of this.devices)if(value.oidcSessionId===sid)this.devices.delete(id);for(const[id,flow]of this.flows)if(flow.payload.sid===sid)this.flows.delete(id);}
+  async profile(owner:string,value?:AccountProfile) { if(value)this.profiles.set(owner,structuredClone(value));return this.profiles.get(owner)??{displayName:"",timeZone:"UTC"}; }
+  async sessions(owner:string){return [...this.devices].filter(([,v])=>v.ownerId===owner&&Date.parse(v.expiresAt)>Date.now()).map(([id,v])=>({id,deviceName:v.deviceName??"Robur device",createdAt:v.createdAt??"",expiresAt:v.expiresAt,sourceDeviceId:v.sourceDeviceId??""}));}
+  async revokeSessions(owner:string,id?:string){
+    for(const[key,v]of this.devices)if(v.ownerId===owner&&(!id||id===key))this.devices.delete(key);
+    if(!id)for(const[key,flow]of this.flows)if(flow.payload.linkOwner===owner||this.oidcIdentities.get(String(flow.payload.subject))===owner)this.flows.delete(key);
+  }
+  async identities(owner:string){return [...(owner.startsWith("google:")?["Google"]:[]),...([...this.appleIdentities.values()].includes(owner)?["Apple"]:[]),...([...this.oidcIdentities.values()].includes(owner)?["Robur account"]:[])];}
   private readonly appleIdentities = new Map<string,string>();
   private readonly challenges = new Map<string,number>();
   async appleChallenge() {
@@ -52,7 +85,7 @@ export class InMemoryFitnessStore implements FitnessStore {
     this.challenges.delete(nonceHash);
     const owner=existing??linkOwner??`apple:${subject}`;this.appleIdentities.set(subject,owner);
     const deviceToken=`rbr_${randomBytes(32).toString("base64url")}`,expiresAt=deviceExpiry();
-    this.devices.set(tokenHash(deviceToken),{ownerId:owner,kind:sourceId==="apple-web"?"apple":"device",sourceDeviceId:sourceId,expiresAt});
+    this.devices.set(tokenHash(deviceToken),{ownerId:owner,kind:sourceId==="apple-web"?"apple":"device",sourceDeviceId:sourceId,expiresAt,deviceName:_deviceName,createdAt:new Date().toISOString()});
     return {deviceToken,expiresAt,userId:owner};
   }
   private readonly events = new Map<string, Map<string, AccountEvent>>();
@@ -64,7 +97,7 @@ export class InMemoryFitnessStore implements FitnessStore {
   private readonly consents = new Map<string, HealthConsent>();
   private readonly data = new Map<string, Map<string, { record: HealthRecord; capturedAt: string }>>();
   private readonly pairings = new Map<string, { owner: string; expiresAt: string }>();
-  private readonly devices = new Map<string, Principal & { expiresAt: string }>();
+  private readonly devices = new Map<string, Principal & { expiresAt: string; deviceName?:string; createdAt?:string; oidcSessionId?:string }>();
   private readonly lastSync = new Map<string, string>();
   async ping() {}
   async authenticateDevice(hash: string) {
@@ -84,7 +117,7 @@ export class InMemoryFitnessStore implements FitnessStore {
     if (!pairing || pairing.expiresAt <= new Date().toISOString()) throw new HttpError(400, "Pairing code is invalid, expired or already used.");
     this.pairings.delete(hash);
     const deviceToken = `rbr_${randomBytes(32).toString("base64url")}`, expiresAt = deviceExpiry();
-    this.devices.set(tokenHash(deviceToken), { ownerId: pairing.owner, kind: "device", sourceDeviceId, expiresAt });
+    this.devices.set(tokenHash(deviceToken), { ownerId: pairing.owner, kind: "device", sourceDeviceId, expiresAt, deviceName:_deviceName, createdAt:new Date().toISOString() });
     return { deviceToken, expiresAt, userId: pairing.owner };
   }
   async getConsent(owner: string) { return this.consents.get(owner) ?? null; }
@@ -94,8 +127,10 @@ export class InMemoryFitnessStore implements FitnessStore {
   }
   async revokeConsent(owner: string) { this.consents.delete(owner); }
   async deleteHealthData(owner: string) {
+    await this.revokeSessions(owner);
     for(const [key,value] of this.appleIdentities)if(value===owner)this.appleIdentities.delete(key);
-    this.events.delete(owner); this.consents.delete(owner); this.data.delete(owner); this.lastSync.delete(owner);
+    for(const [key,value] of this.oidcIdentities)if(value===owner)this.oidcIdentities.delete(key);
+    this.profiles.delete(owner); this.events.delete(owner); this.consents.delete(owner); this.data.delete(owner); this.lastSync.delete(owner);
     for (const [key, device] of this.devices) if (device.ownerId === owner) this.devices.delete(key);
     for (const [key, pairing] of this.pairings) if (pairing.owner === owner) this.pairings.delete(key);
   }
@@ -128,6 +163,50 @@ export class PostgresFitnessStore implements FitnessStore {
   constructor(databaseUrl: string) {
     this.pool = new Pool({ connectionString: databaseUrl, max: 4, idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000, statement_timeout: 20000 });
+  }
+  async saveFlow(id:string,payload:Record<string,unknown>,ttlSeconds:number) {
+    await this.pool.query("delete from auth_flow where expires_at<now()");
+    await this.pool.query("insert into auth_flow(id_hash,payload,expires_at) values($1,$2,now()+$3*interval '1 second')",[tokenHash(id),payload,ttlSeconds]);
+  }
+  async takeFlow(id:string) {
+    const result=await this.pool.query<{payload:Record<string,unknown>}>("delete from auth_flow where id_hash=$1 and expires_at>now() returning payload",[tokenHash(id)]);return result.rows[0]?.payload??null;
+  }
+  async oidcSession(subject:string,sid:string,sourceId:string,deviceName:string,linkOwner?:string) {
+    const client=await this.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))",[`oidc:${subject}`]);
+      const identity=await client.query<{owner_id:string}>("select owner_id from account_identity where provider='oidc' and subject=$1",[subject]);
+      const prior=identity.rows[0]?.owner_id;
+      if(prior&&linkOwner&&prior!==linkOwner)throw new HttpError(409,"This identity is linked to another Robur account.");
+      const owner=prior??linkOwner??`oidc:${tokenHash(subject)}`;
+      await client.query("insert into health_account(owner_id) values($1) on conflict do nothing",[owner]);
+      await client.query("insert into account_identity(provider,subject,owner_id) values('oidc',$1,$2) on conflict do nothing",[subject,owner]);
+      const deviceToken=`rbr_${randomBytes(32).toString("base64url")}`,expiresAt=new Date(Date.now()+30*86400000).toISOString();
+      await client.query("insert into health_sync_device(token_hash,owner_id,source_device_id,device_name,expires_at,oidc_session_id) values($1,$2,$3,$4,$5,$6)",[tokenHash(deviceToken),owner,sourceId,deviceName,expiresAt,sid]);
+      await client.query("commit");return {deviceToken,expiresAt,userId:owner};
+    } catch(error) {await client.query("rollback");throw error;}finally{client.release();}
+  }
+  async revokeOidcSession(sid:string){await this.pool.query("delete from health_sync_device where oidc_session_id=$1",[sid]);await this.pool.query("delete from auth_flow where payload->>'sid'=$1",[sid]);}
+  async profile(owner:string,value?:AccountProfile) {
+    if(value){
+      await this.pool.query("insert into health_account(owner_id) values($1) on conflict do nothing",[owner]);
+      await this.pool.query("insert into account_profile(owner_id,display_name,time_zone) values($1,$2,$3) on conflict(owner_id) do update set display_name=$2,time_zone=$3",[owner,value.displayName,value.timeZone]);
+    }
+    const result=await this.pool.query<{display_name:string;time_zone:string}>("select display_name,time_zone from account_profile where owner_id=$1",[owner]);
+    return {displayName:result.rows[0]?.display_name??"",timeZone:result.rows[0]?.time_zone??"UTC"};
+  }
+  async sessions(owner:string) {
+    const result=await this.pool.query<{token_hash:string;device_name:string;source_device_id:string;created_at:Date;expires_at:Date}>("select token_hash,device_name,source_device_id,created_at,expires_at from health_sync_device where owner_id=$1 and expires_at>now() order by created_at desc",[owner]);
+    return result.rows.map(r=>({id:r.token_hash,deviceName:r.device_name,sourceDeviceId:r.source_device_id,createdAt:r.created_at.toISOString(),expiresAt:r.expires_at.toISOString()}));
+  }
+  async revokeSessions(owner:string,id?:string){
+    await this.pool.query("delete from health_sync_device where owner_id=$1 and ($2::text is null or token_hash=$2)",[owner,id??null]);
+    if(!id)await this.pool.query("delete from auth_flow where payload->>'linkOwner'=$1 or payload->>'subject' in (select subject from account_identity where owner_id=$1 and provider='oidc')",[owner]);
+  }
+  async identities(owner:string) {
+    const result=await this.pool.query<{provider:string}>("select distinct provider from account_identity where owner_id=$1",[owner]);
+    return [...(owner.startsWith("google:")?["Google"]:[]),...result.rows.map(r=>r.provider==="apple"?"Apple":"Robur account")];
   }
   async appleChallenge() {
     const nonce=randomBytes(32).toString("base64url");
@@ -180,7 +259,7 @@ export class PostgresFitnessStore implements FitnessStore {
     const result = await this.pool.query<{ owner_id: string; source_device_id: string }>(
       "select owner_id, source_device_id from health_sync_device where token_hash = $1 and expires_at > now()", [hash]);
     const row = result.rows[0];
-    return row ? { ownerId: row.owner_id, sourceDeviceId: row.source_device_id, kind: row.source_device_id === "apple-web" ? "apple" : "device" } : null;
+    return row ? { ownerId: row.owner_id, sourceDeviceId: row.source_device_id, kind: row.source_device_id === "apple-web" ? "apple" : row.source_device_id === "oidc-web" ? "oidc" : "device" } : null;
   }
   async createPairing(owner: string): Promise<Pairing> {
     await this.pool.query("insert into health_account (owner_id) values ($1) on conflict do nothing", [owner]);
@@ -223,7 +302,9 @@ export class PostgresFitnessStore implements FitnessStore {
     await this.pool.query("update health_account set consent_version=null,detailed_samples=false,workout_reviews=false,consent_granted_at=null where owner_id=$1", [owner]);
   }
   async deleteHealthData(owner: string) {
-    // Foreign-key cascades erase all records, device tokens and unused pairing codes.
+    // Revoke pending account-link/native handoffs as well as persisted sessions.
+    await this.revokeSessions(owner);
+    // Foreign-key cascades erase records, profile, identities and unused pairings.
     await this.pool.query("delete from health_account where owner_id=$1", [owner]);
   }
   async saveBatch(owner: string, batch: HealthSyncBatch) {

@@ -54,6 +54,16 @@ try {
   const challenge=await store.appleChallenge();
   const appleSession=await store.appleSession(`synthetic-${owner}`,tokenHash(challenge.nonce),"apple-web","Synthetic Apple link",owner);
   assert.equal(appleSession.userId,owner);
+  await store.saveFlow("synthetic-flow-"+owner,{kind:"test",linkOwner:owner},60);
+  assert.equal((await store.takeFlow("synthetic-flow-"+owner))?.kind,"test");
+  assert.equal(await store.takeFlow("synthetic-flow-"+owner),null);
+  await store.profile(owner,{displayName:"Synthetic smoke",timeZone:"UTC"});
+  assert.equal((await store.profile(owner)).displayName,"Synthetic smoke");
+  assert.equal((await store.profile(other)).displayName,"");
+  const managed=await store.oidcSession("synthetic-oidc:"+owner,"synthetic-sid:"+owner,"oidc-web","Synthetic managed account",owner);
+  assert.equal(managed.userId,owner);
+  await store.revokeOidcSession("synthetic-sid:"+owner);
+  assert.equal(await store.authenticateDevice(tokenHash(managed.deviceToken)),null);
   await store.revokeConsent(owner);
   await assert.rejects(store.saveBatch(owner, batch), e => e instanceof HttpError && e.status === 403);
   await store.deleteHealthData(owner);

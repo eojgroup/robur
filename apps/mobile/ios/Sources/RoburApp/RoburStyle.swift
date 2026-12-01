@@ -85,6 +85,7 @@ struct RoburRootView: View {
     .sheet(isPresented: $recorder.presentationRequested) { WorkoutCaptureView() }
     .modifier(WorkoutReviewPrompts())
     .task {
+      await cloud.refreshAccountConfiguration()
       LegacyLocationCleanup.run()
       WorkoutReviewSync.shared.activate()
       journal.synchronizeReviews()

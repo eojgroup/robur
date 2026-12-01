@@ -1,73 +1,56 @@
 import { useMemo, useState } from "react";
 import { metricColor, type HealthRecord } from "@robur/core";
-import { analyticsSeries, comparePoints, contributionHistory, aggregateContributions, nearestDate, correlation, downloadableRows, interestingPeriods, scoreVersions, type Highlight } from "./analytics";
-import { groupPoints, type Point } from "./data";
+import { analyticsSeries, relativePoints, comparePoints, contributionHistory, aggregateContributions, nearestDate, correlation, downloadableRows, interestingPeriods, scoreVersions, type Highlight } from "./analytics";
+import { day, groupPoints, type Point } from "./data";
 
 type Mode="overlay"|"components"|"relationship";
 const dateTime=(date:string)=>Date.parse(`${date}T12:00:00Z`);
 const format=(n:number|undefined,digits=1)=>n===undefined?"—":n.toLocaleString(undefined,{maximumFractionDigits:digits});
-
-export function AnalyticsWorkspace({records,selectedDate,onSelect,grain="day"}: {records:HealthRecord[];selectedDate?:string;onSelect(date:string):void;grain?:"day"|"week"|"month"}) {
-  const versions=useMemo(()=>scoreVersions(records),[records]);
-  const [version,setVersion]=useState("");
-  const activeVersion=versions.includes(version)?version:versions[0];
-  const filtered=useMemo(()=>records.filter(r=>r.kind!=="score"||r.data.methodologyVersion===activeVersion),[records,activeVersion]);
-  const metrics=useMemo(()=>analyticsSeries(filtered),[filtered]);
-  const [keys,setKeys]=useState(["recovery","acuteLoad","hrv","sleepMinutes"]);
-  const [mode,setMode]=useState<Mode>("overlay");
-  const [normalization,setNormalization]=useState<"percent"|"zscore"|"raw">("percent");
-  const [fitness,setFitness]=useState(false);
-  const [mark,setMark]=useState(true);
-  const [xKey,setXKey]=useState("acuteLoad"),[yKey,setYKey]=useState("recovery"),[lag,setLag]=useState(1);
-  const chosen=useMemo(()=>keys.flatMap(key=>{const metric=metrics.find(s=>s.key===key);return metric?[metric]:[];}),[keys,metrics]);
-  const rawAllowed=new Set(chosen.map(s=>s.unit)).size<=1;
-  const sharedScale=normalization==="raw"&&!rawAllowed?"percent":normalization;
-  const longest=useMemo(()=>Math.max(0,filtered.filter(r=>r.kind==="score").length,...chosen.map(s=>s.points.length)),[chosen,filtered]);
-  const period=grain==="day"&&longest>900?(longest>3000?"month":"week"):grain;
-  const comparisons=useMemo(()=>new Map(chosen.map(s=>[s.key,sharedScale==="raw"?[]:comparePoints(s.points,sharedScale)])),[chosen,sharedScale]);
-  const overlays=useMemo(()=>chosen.map(series=>({...series,points:groupPoints(sharedScale==="raw"?series.points:comparisons.get(series.key)??[],period)})),[chosen,sharedScale,period,comparisons]);
-  const highlights=useMemo(()=>interestingPeriods(filtered),[filtered]);
-  const dailyContributions=useMemo(()=>contributionHistory(filtered,fitness),[filtered,fitness]);
-  const contributions=useMemo(()=>aggregateContributions(dailyContributions,period),[dailyContributions,period]);
-  const plotDates=useMemo(()=>[...new Set([...chosen.flatMap(s=>s.points.map(p=>p.date)),...contributions.map(p=>p.date)])].sort(),[chosen,contributions]);
-  const selected=selectedDate??plotDates.at(-1);
-  const xMetric=metrics.find(s=>s.key===xKey),yMetric=metrics.find(s=>s.key===yKey);
-  const relationship=useMemo(()=>correlation(xMetric?.points??[],yMetric?.points??[],lag),[xMetric,yMetric,lag]);
-  const activeHighlights=highlights.filter(h=>selected!==undefined&&h.start<=selected&&h.end>=selected);
-  function toggle(key:string){setKeys(current=>current.includes(key)?current.filter(k=>k!==key):current.length<6?[...current,key]:current);}
-  function download(){const url=URL.createObjectURL(new Blob([downloadableRows(filtered)],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="robur-health-history.csv";a.click();URL.revokeObjectURL(url);}
-
-  return <section className="analyticsWorkspace" aria-label="Metric analytics">
-    <div className="analyticsToolbar"><div className="segmented" aria-label="Analysis mode">
-      {([["overlay","Metric overlays"],["components","Score components"],["relationship","Relationships"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>setMode(value)}>{label}</button>)}
-    </div><button onClick={download} disabled={!filtered.length}>Export recorded data · CSV</button></div>
-    {versions.length>0&&<label className="versionPicker">Scoring version<select value={activeVersion} onChange={e=>setVersion(e.target.value)}>{versions.map(v=><option key={v}>{v}</option>)}</select><span>Versions are viewed separately.</span></label>}
-    {mode==="overlay"&&<>
-      <div className="metricChips" aria-label="Choose up to six metrics">{metrics.map(metric=><button key={metric.key} style={{borderColor:keys.includes(metric.key)?metric.color:undefined}} aria-pressed={keys.includes(metric.key)} disabled={!keys.includes(metric.key)&&keys.length>=6} onClick={()=>toggle(metric.key)}>{keys.includes(metric.key)?"✓ ":""}{metric.title}</button>)}</div>
-      <div className="analyticsToolbar"><label>Shared scale<select value={sharedScale} onChange={e=>setNormalization(e.target.value as typeof normalization)}><option value="percent">% change from personal baseline</option><option value="zscore">Standard deviations from baseline</option>{rawAllowed&&<option value="raw">Raw units</option>}</select></label><label className="checkRow"><input type="checkbox" checked={mark} onChange={e=>setMark(e.target.checked)}/>Highlight notable periods</label></div>
-      <p className="chartFootnote">{sharedScale==="raw"?"Raw readings share the same unit. Missing observations stay empty.":"Every metric uses its own preceding 30-day baseline, with at least 7 observed dates. Today is excluded from its baseline. Raw values and units appear below; missing dates stay empty."} {period!==grain?`Long history uses ${period}ly means for performance. `:""}No units are mixed on the shared axis.</p>
-      <div className="analyticsChart"><OverlayPlot series={overlays} highlights={mark?highlights:[]} dates={plotDates} selected={selected} onSelect={onSelect} unit={sharedScale==="raw"?chosen[0]?.unit??"":sharedScale==="percent"?"% from baseline":"standard deviations"} period={period}/></div>
-      <div className="metricReadings">{chosen.map(series=>{const raw=series.points.find(p=>p.date===selected);const normalized=comparisons.get(series.key)?.find(p=>p.date===selected);return <div key={series.key}><span><i style={{background:series.color}}/>{series.title}</span><strong>{format(raw?.value)} <small>{series.unit}</small></strong><small>{normalized?`${format(normalized.value)} ${sharedScale==="percent"?"%":"SD"} · baseline ${format(normalized.baseline)} ${series.unit} · n=${normalized.observations}`:sharedScale==="raw"?"Recorded daily reading":"More baseline data needed / no reading"}</small></div>;})}</div>
-    </>}
-    {mode==="components"&&<>
-      <div className="analyticsToolbar"><label>Score<select value={fitness?"fitness":"recovery"} onChange={e=>setFitness(e.target.value==="fitness")}><option value="recovery">Recovery & readiness</option><option value="fitness">Fitness progress</option></select></label><label className="checkRow"><input type="checkbox" checked={mark} onChange={e=>setMark(e.target.checked)}/>Highlight notable periods</label></div>
-      <ContributionPlot points={contributions} highlights={mark?highlights:[]} selected={selected} onSelect={onSelect}/>
-      <div className="metricReadings">{dailyContributions.find(p=>p.date===selected)?.parts.map(part=><div key={part.key}><span>{part.title}</span><strong>{format(part.value)} <small>points</small></strong><small>{format(part.weight*100,0)}% effective weight</small></div>)}</div>
-      <p className="chartFootnote">Stacked point contributions add up to the overall score, allowing rounding of ±0.5. Effective weights can change when inputs are missing. Only dates with an eligible overall score are drawn; this view uses {period==="day"?"daily records":`${period}ly means of observed dates`}.</p>
-    </>}
-    {mode==="relationship"&&<>
-      <div className="relationshipControls"><label>Metric A<select value={xKey} onChange={e=>setXKey(e.target.value)}>{metrics.map(s=><option key={s.key} value={s.key}>{s.title}</option>)}</select></label><label>Metric B<select value={yKey} onChange={e=>setYKey(e.target.value)}>{metrics.map(s=><option key={s.key} value={s.key}>{s.title}</option>)}</select></label><label>Compare B<select value={lag} onChange={e=>setLag(Number(e.target.value))}>{[0,1,2,3,7].map(d=><option key={d} value={d}>{d===0?"Same day":`${d} day${d>1?"s":""} later`}</option>)}</select></label></div>
-      <div className="relationshipSummary"><strong>{relationship?`r = ${relationship.r.toFixed(2)}`:"Not enough paired data"}</strong><span>{relationship?`${relationship.n} paired dates · Pearson correlation`:"At least 14 paired observed dates with variation in both metrics are needed."}</span></div>
-      <ScatterPlot a={xMetric?.points??[]} b={yMetric?.points??[]} lag={lag} onSelect={onSelect} aTitle={`${xMetric?.title} (${xMetric?.unit})`} bTitle={`${yMetric?.title} (${yMetric?.unit})`}/>
-      <p className="chartFootnote">A on the selected date is paired with B {lag?`${lag} days later`:"on the same date"}. Only observed pairs are used. Correlation does not establish cause; timing, training mix, illness, missing readings and measurement conditions can affect it.</p>
-    </>}
-    <div className="analyticsInspection"><label>Inspect date<input type="date" value={selected??""} onChange={e=>onSelect(e.target.value)}/></label><span>{selected??"Select a recorded date"} · raw daily readings</span></div>
-    {activeHighlights.map(item=><p className="activeHighlight" key={item.id}><strong>{item.title}</strong> — {item.detail}</p>)}
-    <details className="highlightList" open={highlights.length>0&&highlights.length<4}><summary>{highlights.length} notable periods · descriptive flags, not diagnoses</summary>
-      {highlights.slice(0,100).map(item=><button key={item.id} onClick={()=>onSelect(item.start)}><span className={`highlightDot ${item.kind}`}/><span><strong>{item.title}</strong><small>{item.start}{item.end!==item.start?` – ${item.end}`:""} · {item.detail}</small></span></button>)}
-      {!highlights.length&&<p className="muted">Large efforts, shifts from personal baselines and coverage changes appear when enough observations are available.</p>}
-    </details>
-  </section>;
+const presets:Record<string,string[]>={Balanced:["recovery","trainingMinutes","sleepMinutes","hrv"],Training:["trainingMinutes","strengthMinutes","appleEffort","personalFeeling"],Recovery:["recovery","sleepMinutes","hrv","restingHR"],Health:["steps","vo2Max","weightKg","restingHR"]};
+const group=(key:string)=>key.startsWith("muscle")?"Muscle groups":["trainingMinutes","appleEffort","personalFeeling","sessionLoad","enduranceMinutes","strengthMinutes","mobilityMinutes","sportMinutes"].includes(key)?"Training":["recovery","fitness","acuteLoad","chronicLoad","sleepMinutes","hrv","restingHR"].includes(key)?"Recovery & fitness":"Health & activity";
+export function AnalyticsWorkspace({records,selectedDate,onSelect,grain="day"}:{records:HealthRecord[];selectedDate?:string;onSelect(date:string):void;grain?:"day"|"week"|"month"}) {
+ const versions=useMemo(()=>scoreVersions(records),[records]);
+ const [version,setVersion]=useState(""); const activeVersion=versions.includes(version)?version:versions[0];
+ const filtered=useMemo(()=>records.filter(r=>r.kind!=="score"||r.data.methodologyVersion===activeVersion),[records,activeVersion]);
+ const metrics=useMemo(()=>analyticsSeries(filtered),[filtered]);
+ const [keys,setKeys]=useState(presets.Balanced),[mode,setMode]=useState<Mode>("overlay");
+ const [scale,setScale]=useState<"relative"|"percent"|"zscore"|"raw">("relative");
+ const [fitness,setFitness]=useState(false),[mark,setMark]=useState(true),[metricPicker,setMetricPicker]=useState(false);
+ const [xKey,setXKey]=useState("trainingMinutes"),[yKey,setYKey]=useState("recovery"),[lag,setLag]=useState(1);
+ const chosen=useMemo(()=>keys.flatMap(key=>{const metric=metrics.find(m=>m.key===key);return metric?[metric]:[];}),[metrics,keys]);
+ const rawAllowed=new Set(chosen.map(s=>s.unit)).size<=1,effectiveScale=scale==="raw"&&!rawAllowed?"relative":scale;
+ const longest=Math.max(0,...chosen.map(s=>s.points.length));
+ const period=grain==="day"&&longest>240?(longest>1500?"month":"week"):grain;
+ const overlays=useMemo(()=>chosen.map(s=>({...s,points:groupPoints(effectiveScale==="raw"?s.points:effectiveScale==="relative"?relativePoints(s.points):comparePoints(s.points,effectiveScale),period)})),[chosen,effectiveScale,period]);
+ const highlights=useMemo(()=>interestingPeriods(filtered),[filtered]);
+ const dailyContributions=useMemo(()=>contributionHistory(filtered,fitness),[filtered,fitness]);
+ const contributions=useMemo(()=>aggregateContributions(dailyContributions,period),[dailyContributions,period]);
+ const dates=useMemo(()=>[...new Set(chosen.flatMap(s=>s.points.map(p=>p.date)))].sort(),[chosen]);
+ const selected=selectedDate??dates.at(-1), dateIndex=selected?dates.indexOf(selected):-1;
+ const xMetric=metrics.find(s=>s.key===xKey),yMetric=metrics.find(s=>s.key===yKey);
+ const relationship=useMemo(()=>correlation(xMetric?.points??[],yMetric?.points??[],lag),[xMetric,yMetric,lag]);
+ const workouts=filtered.filter(r=>r.kind==="workout"&&day(r)===selected);
+ function toggle(key:string){setKeys(current=>current.includes(key)?current.filter(k=>k!==key):current.length<6?[...current,key]:current);}
+ function download(){const url=URL.createObjectURL(new Blob([downloadableRows(filtered)],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="robur-health-history.csv";a.click();URL.revokeObjectURL(url);}
+ return <section className="chartStudio" aria-label="Unified health and training chart">
+  <div className="chartPresetBar"><div className="chartPresets" role="group" aria-label="Chart presets">{Object.entries(presets).map(([title,preset])=><button key={title} aria-pressed={JSON.stringify(keys)===JSON.stringify(preset)} onClick={()=>{setKeys(preset);setMode("overlay");}}>{title}</button>)}</div><button className="chartCustomize" aria-expanded={metricPicker} onClick={()=>setMetricPicker(v=>!v)}>＋ Metrics <small>{chosen.length}/6</small></button></div>
+  <div className="chartCanvas">
+   {mode==="overlay"&&<OverlayPlot series={overlays} highlights={mark?highlights:[]} dates={dates} selected={selected} onSelect={onSelect} unit={effectiveScale==="relative"?"Relative range · 0–100":effectiveScale==="raw"?chosen[0]?.unit??"":effectiveScale==="percent"?"% from your baseline":"Standard deviations"} period={period}/>}
+   {mode==="components"&&<ContributionPlot points={contributions} highlights={mark?highlights:[]} selected={selected} onSelect={onSelect}/>}
+   {mode==="relationship"&&<ScatterPlot a={xMetric?.points??[]} b={yMetric?.points??[]} lag={lag} onSelect={onSelect} aTitle={`${xMetric?.title} (${xMetric?.unit})`} bTitle={`${yMetric?.title} (${yMetric?.unit})`}/>}
+  </div>
+  <div className="chartInspectBar"><div><span className="eyebrow">{selectedDate?"Selected day":"Latest recorded day"}</span><strong>{selected?new Date(`${selected}T12:00:00`).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short",year:"numeric"}):"Your history starts here"}</strong></div><div className="inspectionNavigation"><button aria-label="Previous recorded date" disabled={dateIndex<=0} onClick={()=>onSelect(dates[dateIndex-1])}>←</button><label className="srOnly" htmlFor="chart-inspect-date">Inspect date</label><input id="chart-inspect-date" type="date" value={selected??""} onChange={e=>{if(e.target.value)onSelect(e.target.value);}}/><button aria-label="Next recorded date" disabled={dateIndex<0||dateIndex>=dates.length-1} onClick={()=>onSelect(dates[dateIndex+1])}>→</button></div></div>
+  <div className="chartLegend">{chosen.map(series=>{const value=series.points.find(p=>p.date===selected)?.value;return <button key={series.key} title={`Remove ${series.title} from chart`} onClick={()=>toggle(series.key)} style={{borderTopColor:series.color}}><span><i style={{background:series.color}}/>{series.title}</span><strong>{format(value)} <small>{series.unit}</small></strong><small>{value===undefined?"No reading on this date":"Recorded value · tap to remove"}</small></button>;})}</div>
+  <p className="chartHint">{effectiveScale==="relative"?"Each line shows its own low-to-high range in this period. Compare timing and patterns; the values above keep their original units. Higher does not always mean better.":effectiveScale==="raw"?"All visible lines share a unit. Values are shown as recorded.":"Compared with each metric’s previous 30 days; at least 7 recorded dates are needed."} Hover or drag across the chart to inspect a day. Gaps stay empty.</p>
+  {metricPicker&&<div className="metricLibrary"><div className="panelHeading"><h3>Build your view</h3><button onClick={()=>setMetricPicker(false)}>Done</button></div><p className="muted">Everything uses this same timeline. Choose up to six lines so each remains readable.</p>{["Recovery & fitness","Training","Muscle groups","Health & activity"].map(section=><fieldset key={section}><legend>{section}</legend><div className="metricChips">{metrics.filter(m=>group(m.key)===section).map(m=><button key={m.key} aria-pressed={keys.includes(m.key)} disabled={!keys.includes(m.key)&&keys.length>=6} onClick={()=>toggle(m.key)}><i style={{background:m.color}}/>{m.title}<small>{m.points.length?`${m.points.length} days`:"No data"}</small></button>)}</div></fieldset>)}</div>}
+  {highlights.filter(h=>selected&&h.start<=selected&&h.end>=selected).map(h=><p className="activeHighlight" key={h.id}><strong>{h.title}</strong> · {h.detail}</p>)}
+  <details className="chartProperties"><summary>Chart settings & analysis</summary><div className="chartSettingsGrid"><label>View<select value={mode} onChange={e=>setMode(e.target.value as Mode)}><option value="overlay">Combined timeline</option><option value="components">Score contributions</option><option value="relationship">Relationships</option></select></label><label>Comparison<select value={effectiveScale} onChange={e=>setScale(e.target.value as typeof scale)}><option value="relative">Relative range · easiest to compare</option><option value="percent">Change from personal baseline</option><option value="zscore">Standard deviations</option>{rawAllowed&&<option value="raw">Recorded units</option>}</select></label>{versions.length>0&&<label>Scoring version<select value={activeVersion} onChange={e=>setVersion(e.target.value)}>{versions.map(v=><option key={v}>{v}</option>)}</select></label>}<label className="checkRow"><input type="checkbox" checked={mark} onChange={e=>setMark(e.target.checked)}/>Highlight notable periods</label></div>
+   {mode==="components"&&<label>Score<select value={fitness?"fitness":"recovery"} onChange={e=>setFitness(e.target.value==="fitness")}><option value="recovery">Recovery</option><option value="fitness">Fitness</option></select></label>}
+   {mode==="relationship"&&<><div className="relationshipControls"><label>Compare<select value={xKey} onChange={e=>setXKey(e.target.value)}>{metrics.map(m=><option key={m.key} value={m.key}>{m.title}</option>)}</select></label><label>With<select value={yKey} onChange={e=>setYKey(e.target.value)}>{metrics.map(m=><option key={m.key} value={m.key}>{m.title}</option>)}</select></label><label>Time difference<select value={lag} onChange={e=>setLag(Number(e.target.value))}>{[0,1,3,7].map(n=><option key={n} value={n}>{n===0?"Same day":`${n} days later`}</option>)}</select></label></div><p>{relationship?`r = ${relationship.r.toFixed(2)} · ${relationship.n} paired dates`:"At least 14 paired dates with variation are needed."} Association does not establish cause.</p></>}
+   <p className="chartFootnote">{period!=="day"?`${period==="week"?"Weekly":"Monthly"} means keep long history responsive; inspection shows original daily readings. `:""}Missing readings stay absent. Scoring versions are kept separate.</p><button disabled={!filtered.length} onClick={download}>Export recorded data · CSV</button>
+  </details>
+  <details className="chartProperties"><summary>{workouts.length?`${workouts.length} workout${workouts.length===1?"":"s"} on this day`:"Workouts & review details"}</summary>{workouts.map(r=><div className="chartWorkout" key={r.id}><strong>{String(r.data.title??r.data.activityType??"Workout")}</strong><span>{String(r.data.minutes??"—")} min · Apple effort {String(r.data.appleEffort??"—")}/10</span></div>)}{!workouts.length&&<p className="muted">No workouts recorded for this date.</p>}</details>
+ </section>;
 }
 
 const bandColors={effort:"#df9355",recovery:"#c77883",signals:"#71aaba",coverage:"#939ba5"};
@@ -75,17 +58,17 @@ function Bands({items,x,height,left,right}:{items:Highlight[];x(date:string):num
   return <>{items.map(h=>{const a=Math.max(left,x(h.start)),b=Math.min(right,x(new Date(dateTime(h.end)+86400000).toISOString().slice(0,10)));return b<=a?null:<rect key={h.id} x={a} y={16} width={Math.max(2,b-a)} height={height-56} fill={bandColors[h.kind]} opacity={.12}><title>{h.title}: {h.start} – {h.end}</title></rect>;})}</>;
 }
 function OverlayPlot({series,highlights,dates,selected,onSelect,unit,period}:{series:{key:string;title:string;color:string;points:Point[]}[];highlights:Highlight[];dates:string[];selected?:string;onSelect(date:string):void;unit:string;period:string}) {
-  const width=1000,height=370,left=65,right=970,top=20,bottom=325;
+  const width=1000,height=440,left=55,right=975,top=28,bottom=395;
   const from=dateTime(dates[0]??"2000-01-01"),to=Math.max(from+86400000,dateTime(dates.at(-1)??"2000-01-02"));
   const values=series.flatMap(s=>s.points.map(p=>p.value)),low=Math.min(0,...values),high=Math.max(1,...values),padding=(high-low)*.1;
   const x=(date:string)=>left+(dateTime(date)-from)/(to-from)*(right-left),y=(value:number)=>top+(high+padding-value)/(high-low+2*padding)*(bottom-top);
   const selectAt=(event:React.PointerEvent<SVGSVGElement>)=>{const box=event.currentTarget.getBoundingClientRect(),pos=(event.clientX-box.left)/box.width*width;const target=from+(pos-left)/(right-left)*(to-from);const nearest=nearestDate(dates,target);if(nearest&&nearest!==selected)onSelect(nearest);};
-  if(!values.length)return <div className="chartEmpty">Choose metrics and upload enough observed history to establish their baselines.</div>;
-  return <svg viewBox={`0 0 ${width} ${height}`} className="overlayPlot" role="img" aria-label={`Metric overlays, ${unit}. Inspect a date below for raw readings.`} onPointerMove={selectAt} onClick={selectAt}>
+  if(!values.length)return <div className="chartEmpty">Connect your account and choose metrics with recorded history to start your timeline.</div>;
+  return <svg viewBox={`0 0 ${width} ${height}`} className="overlayPlot" role="img" aria-label={`Metric overlays, ${unit}. Inspect a date below for raw readings.`} tabIndex={0} onKeyDown={event=>{if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;event.preventDefault();const index=selected?dates.indexOf(selected):dates.length-1;const next=dates[Math.max(0,Math.min(dates.length-1,index+(event.key==="ArrowLeft"?-1:1)))];if(next)onSelect(next);}} onPointerMove={event=>{if(event.pointerType==="mouse"||event.buttons)selectAt(event);}} onPointerDown={selectAt}>
     <Bands items={highlights} x={x} height={height} left={left} right={right}/>
     {[low,0,high].filter((value,i,array)=>array.indexOf(value)===i).map(value=><g key={value}><line x1={left} x2={right} y1={y(value)} y2={y(value)} className="gridLine"/><text x={left-8} y={y(value)+4} textAnchor="end" className="axisLabel">{format(value)}</text></g>)}
-    {series.map((item,index)=>{let previous:Point|undefined;const limit=period==="month"?40:period==="week"?9:2;const path=item.points.map(p=>{const command=previous&&(dateTime(p.date)-dateTime(previous.date))/86400000<=limit?"L":"M";previous=p;return `${command}${x(p.date)},${y(p.value)}`;}).join(" ");return <path key={item.key} d={path} fill="none" stroke={item.color} strokeWidth={2.5} strokeDasharray={index>3?"6 3":undefined}><title>{item.title}</title></path>;})}
-    {series.flatMap(item=>item.points.length<500?item.points.map(point=><circle key={`${item.key}-${point.date}`} cx={x(point.date)} cy={y(point.value)} r={2.2} fill={item.color}><title>{item.title}: {format(point.value)} {unit} · {point.date}</title></circle>):[])}
+    {series.map((item,index)=>{let previous:Point|undefined;const limit=period==="month"?40:period==="week"?9:2;const path=item.points.map(p=>{const command=previous&&(dateTime(p.date)-dateTime(previous.date))/86400000<=limit?"L":"M";previous=p;return `${command}${x(p.date)},${y(p.value)}`;}).join(" ");return <path key={item.key} d={path} fill="none" stroke={item.color} strokeWidth={3} strokeDasharray={index>3?"6 3":undefined}><title>{item.title}</title></path>;})}
+    {series.flatMap(item=>item.points.length<60?item.points.map(point=><circle key={`${item.key}-${point.date}`} cx={x(point.date)} cy={y(point.value)} r={2.2} fill={item.color}><title>{item.title}: {format(point.value)} {unit} · {point.date}</title></circle>):[])}
     {selected&&<line x1={x(selected)} x2={x(selected)} y1={top} y2={bottom} className="inspectionLine"/>}
     <text x={left} y={height-9} className="axisLabel">{dates[0]}</text><text x={right} y={height-9} className="axisLabel" textAnchor="end">{dates.at(-1)}</text><text x={left} y={13} className="axisLabel">{unit}</text>
   </svg>;

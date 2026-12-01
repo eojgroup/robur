@@ -8,7 +8,8 @@ recovery and fitness analyses power the native app and optional cloud export.
 The beta web/API is deployed on **Cloud Run + PostgreSQL**, entirely within
 **`robur-505508`**, in `europe-west2`:
 [Open Robur](https://robur-health-ydne76eqcq-nw.a.run.app).
-Google sign-in and one-use device pairing keep Health data account-scoped.
+A dedicated Robur Keycloak server manages accounts across web, iPhone and iPad.
+Existing Google/Apple accounts can link it while preserving their history.
 Uploads require a separate opt-in; detailed samples and workout reviews have
 separate choices. The public analytics example is explicitly synthetic and is
 never uploaded.
@@ -53,14 +54,17 @@ pnpm dev:web
 
 ## Production boundary and cost posture
 
-One request-billed Cloud Run service serves web and API, with a maximum of one
-instance and no load balancer, NAT or VPC connector. PostgreSQL 17 uses
+One request-billed Cloud Run service serves web and API; a separate service runs
+Robur Keycloak. Each scales from zero to one instance, with no load balancer, NAT
+or VPC connector. Keycloak uses its own database and restricted login on the
+existing Cloud SQL instance. PostgreSQL 17 uses
 `db-f1-micro`, fixed 10GB SSD storage and seven daily backups. Separate migration
 and runtime identities, encrypted Cloud SQL sockets and Secret Manager protect
 the database. Terraform state lives in the Robur project, outside the repository.
 
-Expect roughly $11–20/month for light beta use, subject to actual traffic,
-regional prices and shared free-tier credits. Budget alerts at 50/80/100% do not
+The earlier $11–20/month light-beta allowance predates dedicated identity.
+Identity adds request-billed compute and storage in the existing SQL instance;
+review actual billing after use against the $25 planning ceiling. Budget alerts at 50/80/100% do not
 stop spending. The fixed disk has an 80% monitoring alert; add an operator
 notification channel in Cloud Monitoring. See the operations guide before
 changing capacity or applying the separate legacy GKE configuration.

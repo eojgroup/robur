@@ -29,7 +29,30 @@ export function analyticsSeries(records: HealthRecord[]): Series[] {
         if(value!==undefined){const date=day(r);days.set(date,[...(days.get(date)??[]),value]);originals.set(date,r);}
       }
       return {key,title,unit,color:metricColor(key),points:[...days].sort().map(([date,values])=>({date,record:originals.get(date)!,value:values.reduce((s,v)=>s+v,0)/(key==="trainingMinutes"?1:values.length)}))};
-    }));
+    })).concat(trainingContextSeries(records));
+}
+export function relativePoints(values: Point[]): Point[] {
+  const clean=[...new Map(values.filter(p=>Number.isFinite(p.value)).map(p=>[p.date,p])).values()].sort((a,b)=>a.date.localeCompare(b.date));
+  if(!clean.length)return [];
+  const low=Math.min(...clean.map(p=>p.value)),high=Math.max(...clean.map(p=>p.value));
+  return clean.map(p=>({...p,value:high===low?50:(p.value-low)/(high-low)*100}));
+}
+export function trainingContextSeries(records:HealthRecord[]):Series[] {
+  const specs=[...["endurance","strength","mobility","sport"].map(key=>({key:`${key}Minutes`,title:`${key[0].toUpperCase()+key.slice(1)} training`,unit:"min",match:(r:HealthRecord)=>{
+    const type=String(r.data.activityType??"other");
+    const category=["traditionalStrength","functionalStrength"].includes(type)?"strength":type==="mobility"?"mobility":["tennis","racketSports"].includes(type)?"sport":["running","cycling","walking","swimming","hiit","hiking","rowing"].includes(type)?"endurance":"other";
+    return category===key;
+  }})),...["Chest","Back","Shoulders","Arms","Core","Quads","Hamstrings","Glutes","Calves"].map(muscle=>({key:`muscle${muscle}`,title:`${muscle} sessions`,unit:"sessions",match:(r:HealthRecord)=>{
+    const review=r.data.review;return !!review&&typeof review==="object"&&!Array.isArray(review)&&Array.isArray(review.muscles)&&review.muscles.includes(muscle);
+  }}))];
+  return specs.map(spec=>{
+    const days=new Map<string,Point>();
+    for(const r of records)if(r.kind==="workout"&&spec.match(r)){
+      const date=day(r), value=spec.unit==="min"?number(r.data.minutes):1;
+      if(value!==undefined&&value>0)days.set(date,{date,value:(days.get(date)?.value??0)+value,record:r});
+    }
+    return {key:spec.key,title:spec.title,unit:spec.unit,color:metricColor(spec.key),points:[...days.values()].sort((a,b)=>a.date.localeCompare(b.date))};
+  });
 }
 const timestamp = (date: string) => Date.parse(`${date}T12:00:00Z`);
 const dateAfter = (date: string, days: number) => new Date(timestamp(date) + days * 86400000).toISOString().slice(0,10);
