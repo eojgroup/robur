@@ -54,6 +54,7 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var historyError: String?
   private var historyRequest = UUID()
   private var historyQueue = HistoryRequestQueue()
+  private var completedFreshHistory = false
   @Published private(set) var cachedHistoryDate: Date?
   func clearSavedHealthHistory() async { await HealthHistoryCache.shared.clear(); cachedHistoryDate = nil }
   #endif
@@ -70,7 +71,7 @@ final class HealthKitClient: ObservableObject {
     #if os(iOS)
     if authorizationRequested {
       Task {
-        guard let cached = await HealthHistoryCache.shared.read(), localDailyMetrics.isEmpty else { return }
+        guard let cached = await HealthHistoryCache.shared.read(), !completedFreshHistory, localDailyMetrics.isEmpty else { return }
         localDailyMetrics = cached.days; localAnalyticsWorkouts = cached.workouts
         workouts = cached.workouts.filter { $0.start >= (historyRange.startDate() ?? .distantPast) }
         fitnessReference = cached.reference; cachedHistoryDate = cached.savedAt
@@ -510,6 +511,7 @@ extension HealthKitClient {
       fitnessReadings = history.readings.filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) && $0.date <= now }
       localDailyMetrics = history.days.filter { $0.date <= now }
       profile = profileResult
+      completedFreshHistory = true
       cachedHistoryDate = nil
       let summaries = localAnalyticsWorkouts.prefix(20000).map { record in
         var summary = record; summary.heartRateSamples = []; summary.splits = []; return summary
@@ -921,12 +923,12 @@ extension HealthKitClient {
     while true {
       try Task.checkCancellation()
       let currentAnchor = anchor
-      let page: ([HKSample], HKQueryAnchor?) = try await withCheckedThrowingContinuation { continuation in
+      let page: ([HKSample], HKQueryAnchor?, Int) = try await withCheckedThrowingContinuation { continuation in
         let gate = HealthQueryCompletionGate()
-        let query = HKAnchoredObjectQuery(type: type, predicate: predicate, anchor: currentAnchor, limit: 1000) { @Sendable query, samples, _, next, error in
+        let query = HKAnchoredObjectQuery(type: type, predicate: predicate, anchor: currentAnchor, limit: 1000) { @Sendable query, samples, deleted, next, error in
           guard gate.claim() else { return }; healthStore.stop(query)
           if let error { continuation.resume(throwing: error) }
-          else { continuation.resume(returning: (samples ?? [], next)) }
+          else { continuation.resume(returning: (samples ?? [], next, deleted?.count ?? 0)) }
         }
         healthStore.execute(query)
         DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
@@ -936,7 +938,7 @@ extension HealthKitClient {
       }
       result.append(contentsOf: page.0)
       guard result.count <= 20000 else { throw NSError(domain: "Robur.Health", code: 2, userInfo: [NSLocalizedDescriptionKey: "Health history exceeds this device’s import limit. Existing summaries remain available."]) }
-      if page.0.count < 1000 || page.1 == nil { return result.sorted { $0.startDate > $1.startDate } }
+      if page.0.count + page.2 < 1000 || page.1 == nil { return result.sorted { $0.startDate > $1.startDate } }
       anchor = page.1
     }
   }
