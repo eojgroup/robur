@@ -11,6 +11,7 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var hasHealthData = false
   @Published private(set) var lastUpdated: Date?
   @Published private(set) var lastError: String?
+  @Published private(set) var healthRecoveryRequired = false
 
   #if os(iOS)
   @Published private(set) var analyticsWorkouts: [WorkoutRecord] = []
@@ -68,6 +69,12 @@ final class HealthKitClient: ObservableObject {
     self.store = store
     self.defaults = defaults
     authorizationRequested = defaults.bool(forKey: Self.authorizationRequestKey)
+    healthRecoveryRequired = defaults.bool(forKey: "RoburHealthImportInProgress")
+    if healthRecoveryRequired {
+      let previous = defaults.string(forKey: "RoburHealthImportStage") ?? "Health loading"
+      defaults.set(previous, forKey: "RoburHealthPreviousImportStage")
+      lastError = "The previous Health refresh was interrupted at \(previous). Saved data stays available. Retry when ready."
+    }
     #if os(iOS)
     if authorizationRequested {
       Task {
@@ -134,7 +141,7 @@ final class HealthKitClient: ObservableObject {
   }
 
   func refreshTodaySnapshot() async {
-    guard authorizationRequested, !isRefreshing else { return }
+    guard authorizationRequested, !isRefreshing, !healthRecoveryRequired else { return }
     guard HKHealthStore.isHealthDataAvailable() else {
       snapshot = RoburData.noHealthData
       hasHealthData = false
@@ -142,21 +149,52 @@ final class HealthKitClient: ObservableObject {
       return
     }
 
-    isRefreshing = true
-    defer { isRefreshing = false }
+    await refreshAvailableHealth(read: { try await self.readMetrics() }, loadHistory: {
+      #if os(iOS)
+      await self.loadHistory(range: self.historyRange)
+      #endif
+    })
+  }
 
+  /// A summary failure must never prevent independent history queries.
+  func refreshAvailableHealth(read: () async throws -> HealthMetrics, loadHistory: () async -> Void) async {
+    guard !isRefreshing else { return }
+    isRefreshing = true
+    importStage("daily summary")
+    defer { isRefreshing = false; defaults.set(false, forKey: "RoburHealthImportInProgress") }
     do {
-      let metrics = try await readMetrics()
+      let metrics = try await read()
       snapshot = HealthSnapshotBuilder.makeSnapshot(from: metrics)
       hasHealthData = metrics.hasData
       lastUpdated = Date()
       WidgetCenter.shared.reloadAllTimelines()
       lastError = nil
-      #if os(iOS)
-      await loadHistory(range: historyRange)
-      #endif
     } catch {
-      lastError = "Unable to read Apple Health data: \(error.localizedDescription)"
+      lastError = "The summary could not refresh: \(error.localizedDescription). Available history is still loaded below."
+    }
+    await loadHistory()
+  }
+
+  private func importStage(_ stage: String) {
+    defaults.set(true, forKey: "RoburHealthImportInProgress")
+    defaults.set(stage, forKey: "RoburHealthImportStage")
+  }
+  func retryInterruptedHealthImport() async {
+    healthRecoveryRequired = false
+    await refreshTodaySnapshot()
+  }
+  var healthDiagnosticSummary: String {
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+    return "Robur \(version) (\(build))\nOS: \(ProcessInfo.processInfo.operatingSystemVersionString)\nPrevious interrupted stage: \(defaults.string(forKey: "RoburHealthPreviousImportStage") ?? "none")\nLast loading stage: \(defaults.string(forKey: "RoburHealthImportStage") ?? "none")\nNo Health records or account credentials are included."
+  }
+
+  private nonisolated static func queryDeadline(_ query: HKQuery, store: HKHealthStore,
+    gate: HealthQueryCompletionGate, timeout: @escaping @Sendable () -> Void) {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 15) {
+      guard gate.claim() else { return }
+      store.stop(query)
+      timeout()
     }
   }
 
@@ -202,36 +240,36 @@ final class HealthKitClient: ObservableObject {
     let sleepStart = calendar.date(byAdding: .hour, value: -36, to: now) ?? now
     let heartMetricStart = calendar.date(byAdding: .day, value: -7, to: now) ?? now
 
-    async let restingHeartRate = latestQuantity(
+    async let restingHeartRate = try? latestQuantity(
       identifier: .restingHeartRate,
       unit: HKUnit.count().unitDivided(by: HKUnit.minute()),
       start: heartMetricStart,
       end: now
     )
-    async let heartRateVariability = latestQuantity(
+    async let heartRateVariability = try? latestQuantity(
       identifier: .heartRateVariabilitySDNN,
       unit: HKUnit.secondUnit(with: .milli),
       start: heartMetricStart,
       end: now
     )
-    async let sleep = sleepMinutes(from: sleepStart, to: now)
-    async let cyclingDistance = cumulativeQuantity(
+    async let sleep = try? sleepMinutes(from: sleepStart, to: now)
+    async let cyclingDistance = try? cumulativeQuantity(
       identifier: .distanceCycling,
       start: weekStart,
       end: now,
       unit: HKUnit.meterUnit(with: .kilo)
     )
-    async let workouts = weeklyWorkoutMetrics(from: weekStart, to: now)
+    async let workouts = try? weeklyWorkoutMetrics(from: weekStart, to: now)
 
-    let workoutMetrics = try await workouts
+    let workoutMetrics = await workouts ?? WeeklyWorkoutMetrics(runningKm: 0, cyclingKm: 0, strengthSessions: 0, trainingMinutes: 0, workoutCount: 0)
     let cyclingKm = workoutMetrics.cyclingKm > 0
       ? workoutMetrics.cyclingKm
-      : try await cyclingDistance
+      : await cyclingDistance
 
     return HealthMetrics(
-      sleepMinutes: try await sleep,
-      restingHeartRateBpm: try await restingHeartRate,
-      heartRateVariabilityMs: try await heartRateVariability,
+      sleepMinutes: await sleep,
+      restingHeartRateBpm: await restingHeartRate,
+      heartRateVariabilityMs: await heartRateVariability,
       runningKm: workoutMetrics.runningKm,
       cyclingKm: cyclingKm,
       strengthSessions: workoutMetrics.strengthSessions,
@@ -259,13 +297,16 @@ final class HealthKitClient: ObservableObject {
     )
     let sortDescriptors = [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
 
+    let healthStore = store
     return try await withCheckedThrowingContinuation { continuation in
+      let completion = HealthQueryCompletionGate()
       let query = HKSampleQuery(
         sampleType: sampleType,
         predicate: predicate,
         limit: 1,
         sortDescriptors: sortDescriptors
       ) { @Sendable _, samples, error in
+        guard completion.claim() else { return }
         if let error {
           continuation.resume(throwing: error)
           return
@@ -274,7 +315,10 @@ final class HealthKitClient: ObservableObject {
         let quantity = (samples?.first as? HKQuantitySample)?.quantity
         continuation.resume(returning: quantity?.doubleValue(for: unit))
       }
-      store.execute(query)
+      healthStore.execute(query)
+      Self.queryDeadline(query, store: healthStore, gate: completion) {
+        continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out. Available categories can still load."]))
+      }
     }
   }
 
@@ -290,12 +334,15 @@ final class HealthKitClient: ObservableObject {
 
     let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
 
+    let healthStore = store
     return try await withCheckedThrowingContinuation { continuation in
+      let completion = HealthQueryCompletionGate()
       let query = HKStatisticsQuery(
         quantityType: quantityType,
         quantitySamplePredicate: predicate,
         options: .cumulativeSum
       ) { @Sendable _, result, error in
+        guard completion.claim() else { return }
         if let error {
           continuation.resume(throwing: error)
           return
@@ -303,7 +350,10 @@ final class HealthKitClient: ObservableObject {
 
         continuation.resume(returning: result?.sumQuantity()?.doubleValue(for: unit))
       }
-      store.execute(query)
+      healthStore.execute(query)
+      Self.queryDeadline(query, store: healthStore, gate: completion) {
+        continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out. Available categories can still load."]))
+      }
     }
   }
 
@@ -317,13 +367,16 @@ final class HealthKitClient: ObservableObject {
       HKCategoryValueSleepAnalysis.asleepREM.rawValue
     ]
 
+    let healthStore = store
     let intervals: [DateInterval] = try await withCheckedThrowingContinuation { continuation in
+      let completion = HealthQueryCompletionGate()
       let query = HKSampleQuery(
         sampleType: sampleType,
         predicate: predicate,
         limit: HKObjectQueryNoLimit,
         sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
       ) { @Sendable _, samples, error in
+        guard completion.claim() else { return }
         if let error {
           continuation.resume(throwing: error)
           return
@@ -345,7 +398,10 @@ final class HealthKitClient: ObservableObject {
         }
         continuation.resume(returning: intervals)
       }
-      store.execute(query)
+      healthStore.execute(query)
+      Self.queryDeadline(query, store: healthStore, gate: completion) {
+        continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out. Available categories can still load."]))
+      }
     }
 
     let mergedIntervals = merge(intervals: intervals)
@@ -357,13 +413,16 @@ final class HealthKitClient: ObservableObject {
     let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
     let sortDescriptors = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)]
 
+    let healthStore = store
     return try await withCheckedThrowingContinuation { continuation in
+      let completion = HealthQueryCompletionGate()
       let query = HKSampleQuery(
         sampleType: HKObjectType.workoutType(),
         predicate: predicate,
         limit: HKObjectQueryNoLimit,
         sortDescriptors: sortDescriptors
       ) { @Sendable _, samples, error in
+        guard completion.claim() else { return }
         if let error {
           continuation.resume(throwing: error)
           return
@@ -392,7 +451,10 @@ final class HealthKitClient: ObservableObject {
           )
         )
       }
-      store.execute(query)
+      healthStore.execute(query)
+      Self.queryDeadline(query, store: healthStore, gate: completion) {
+        continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out. Available categories can still load."]))
+      }
     }
   }
 
@@ -443,16 +505,17 @@ extension HealthKitClient {
   #endif
 
   func loadHistory(range: HistoryRange) async {
-    guard authorizationRequested, HKHealthStore.isHealthDataAvailable() else { return }
+    guard authorizationRequested, HKHealthStore.isHealthDataAvailable(), !healthRecoveryRequired else { return }
     guard historyQueue.begin(range) else { return }
     historyRange = range
+    importStage("history lookup")
     let request = UUID()
     historyRequest = request
     isLoadingHistory = true
     historyError = nil
     effortImportError = nil
     defer {
-      if historyRequest == request { isLoadingHistory = false }
+      if historyRequest == request { isLoadingHistory = false; defaults.set(false, forKey: "RoburHealthImportInProgress") }
       if let next = historyQueue.finish() { Task { await self.loadHistory(range: next) } }
     }
     await refreshHealthAuthorizationReview()
@@ -474,24 +537,25 @@ extension HealthKitClient {
       async let referenceResult = readFitnessReference(now: now)
       async let healthHistory = readDailyHealth(from: healthStart, to: now)
       async let userProfile = readProfile(now: now)
-      async let effort = readWorkoutEffort()
-      let samples = try await workoutSamples
+
+      importStage("daily history")
       let history = await healthHistory
+      guard historyRequest == request else { return }
+      localDailyMetrics = history.days.filter { $0.date <= now }
+      fitnessReadings = history.readings.filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) && $0.date <= now }
+      importStage("workout summaries")
+      let samples = try await workoutSamples
       let profileResult = await userProfile
-      let effortResult = await effort
       let reference = await referenceResult
-      let effortScores = effortResult.values
       guard historyRequest == request else { return }
       var seenWorkoutIDs: Set<UUID> = []
       let imported = samples.compactMap { $0 as? HKWorkout }.filter { seenWorkoutIDs.insert($0.uuid).inserted }
-      let recentHeart = await readRecentWorkoutHeartRates(imported, now: now)
       guard historyRequest == request else { return }
       rawWorkouts = Dictionary(imported.map { ($0.uuid.uuidString, $0) }, uniquingKeysWith: { _, latest in latest })
       loadedWorkoutDetails = []
-      effortCandidates = effortResult.candidates
-      effortImportError = effortResult.error
       analyticsHistoryStart = workoutStart
       fitnessReference = reference
+      let previous = Dictionary(localAnalyticsWorkouts.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
       localAnalyticsWorkouts = imported.map { workout in
         let heartType = HKQuantityType.quantityType(forIdentifier: .heartRate)!
         let energyType = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned)!
@@ -501,9 +565,9 @@ extension HealthKitClient {
           distanceKm: workout.totalDistance?.doubleValue(for: .meterUnit(with: .kilo)),
           energyKcal: workout.statistics(for: energyType)?.sumQuantity()?.doubleValue(for: .kilocalorie()),
           averageHeartRate: workout.statistics(for: heartType)?.averageQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute())),
-          source: workout.sourceRevision.source.name, appleEffort: effortScores[workout.uuid.uuidString]?.score,
-          heartRateSamples: recentHeart[workout.uuid.uuidString] ?? [],
-          effortSource: effortScores[workout.uuid.uuidString]?.source,
+          source: workout.sourceRevision.source.name, appleEffort: previous[workout.uuid.uuidString]?.appleEffort,
+          heartRateSamples: [],
+          effortSource: previous[workout.uuid.uuidString]?.effortSource,
           activityType: Self.workoutActivity(workout.workoutActivityType))
       }
       workouts = localAnalyticsWorkouts.filter { $0.start >= visibleStart }
@@ -518,6 +582,21 @@ extension HealthKitClient {
       }
       try? await HealthHistoryCache.shared.save(.init(savedAt: now, days: Array(localDailyMetrics.suffix(20000)), workouts: summaries, reference: reference))
       WidgetCenter.shared.reloadAllTimelines()
+      // Optional effort must not block publication or persistence of the basic history.
+      importStage("workout effort")
+      let effort = await readWorkoutEffort()
+      guard historyRequest == request else { return }
+      effortCandidates = effort.candidates; effortImportError = effort.error
+      if effort.error == nil {
+        localAnalyticsWorkouts = localAnalyticsWorkouts.map { record in
+          var updated = record
+          updated.appleEffort = effort.values[record.id]?.score
+          updated.effortSource = effort.values[record.id]?.source
+          return updated
+        }
+        workouts = localAnalyticsWorkouts.filter { $0.start >= visibleStart }
+      }
+      updateEffortStatus()
     } catch {
       guard historyRequest == request else { return }
       historyError = "Unable to load history: \(error.localizedDescription). Pull to refresh to retry."
@@ -601,6 +680,9 @@ extension HealthKitClient {
           else { continuation.resume(returning: relationships ?? []) }
         }
         healthStore.execute(query)
+        Self.queryDeadline(query, store: healthStore, gate: completion) {
+          continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out. Available categories can still load."]))
+        }
       }
       var result = EffortImportResult()
       for relationship in relationships {
@@ -751,35 +833,21 @@ extension HealthKitClient {
     }
   }
 
-  private func readRecentWorkoutHeartRates(_ workouts: [HKWorkout], now: Date) async -> [String: [WorkoutHeartSample]] {
-    let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
-    let recent = workouts.filter { $0.startDate >= cutoff }
-    guard !recent.isEmpty else { return [:] }
-    let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: recent.map { HKQuery.predicateForObjects(from: $0) })
-    guard let samples = try? await associatedSamples(identifier: .heartRate, predicate: predicate) else { return [:] }
-    let unit = HKUnit.count().unitDivided(by: .minute())
-    var result: [String: [WorkoutHeartSample]] = [:]
-    for sample in samples {
-      let matches = recent.filter { sample.startDate >= $0.startDate && sample.startDate < $0.endDate }
-      // Overlapping workouts cannot safely be attributed by time after a bulk query.
-      // Their exact associations are loaded on demand when opening the workout.
-      guard matches.count == 1, let workout = matches.first else { continue }
-      let bpm = sample.quantity.doubleValue(for: unit)
-      guard bpm.isFinite, bpm > 0 else { continue }
-      result[workout.uuid.uuidString, default: []].append(WorkoutHeartSample(date: sample.startDate, bpm: bpm))
-    }
-    return result
-  }
-
   private func associatedSamples(identifier: HKQuantityTypeIdentifier, predicate: NSPredicate) async throws -> [HKQuantitySample] {
     guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return [] }
+    let healthStore = store
     return try await withCheckedThrowingContinuation { continuation in
+      let completion = HealthQueryCompletionGate()
       let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
         sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]) { @Sendable _, samples, error in
+        guard completion.claim() else { return }
         if let error { continuation.resume(throwing: error) }
         else { continuation.resume(returning: (samples ?? []).compactMap { $0 as? HKQuantitySample }) }
       }
-      store.execute(query)
+      healthStore.execute(query)
+      Self.queryDeadline(query, store: healthStore, gate: completion) {
+        continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out. Available categories can still load."]))
+      }
     }
   }
 
@@ -860,6 +928,9 @@ extension HealthKitClient {
         continuation.resume(returning: result)
       }
       healthStore.execute(query)
+      Self.queryDeadline(query, store: healthStore, gate: completion) {
+        continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out. Available categories can still load."]))
+      }
     }
   }
 

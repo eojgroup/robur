@@ -356,3 +356,22 @@ sessions; unknown categories and missing ratings remain unknown. Guidance is
 conditional on goals and recovery, never a diagnosis or injury prediction.
 The approach follows [AIS guidance on monitoring individual load and response](https://www.ausport.gov.au/ais/position_statements/training-load-in-relation-to-loading-and-unloading-phases-of-training);
 the numeric review prompts are Robur heuristics, not AIS prescriptions.
+
+## Health startup recovery (1.12.1)
+
+A successful simulator pipeline does not validate live Health permissions, query
+failures or a particular device's Health dataset. The 1.12.1 regression tests
+inject a failed summary read and an interrupted previous import. History runs
+independently of summary success; optional summary categories fail independently.
+Daily history is published before workout/effort processing. Startup no longer
+reads a month's raw workout heart-rate observations; workout details remain
+available on demand. One-shot startup queries have a 15-second deadline and
+single-completion gate; paged history retains its per-page deadline.
+
+The app records only a local import-in-progress marker and a static stage name.
+An interrupted previous import prevents automatic retry until the user chooses
+Retry Health loading, allowing cached charts and Account settings to open.
+Account & sync offers a user-controlled diagnostic summary with version, OS and
+stage names; no Health values, account identity or credentials are included.
+This helps isolate real-device failures without treating fixture tests as proof
+that a reported crash is fixed.

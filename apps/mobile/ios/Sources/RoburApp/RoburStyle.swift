@@ -154,6 +154,10 @@ struct HistoryRangePicker: View {
       if let date = healthKit.cachedHistoryDate {
         Text("Saved on this device · \(date.formatted(date: .abbreviated, time: .shortened)). Refreshing from Health when available.").font(.caption).foregroundStyle(.secondary)
       }
+      if let error = healthKit.lastError { Text(error).font(.callout).foregroundStyle(.secondary) }
+      if healthKit.healthRecoveryRequired {
+        Button("Retry Health loading") { Task { await healthKit.retryInterruptedHealthImport() } }.buttonStyle(.borderedProminent)
+      }
       if let error = healthKit.historyError { Text(error).font(.callout).foregroundStyle(.red) }
     }
   }

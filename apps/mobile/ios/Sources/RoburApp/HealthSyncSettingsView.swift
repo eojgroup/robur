@@ -71,6 +71,13 @@ struct HealthSyncSettingsView: View {
             Button("Delete cloud health data", role: .destructive) { deleting = true }.disabled(cloud.working)
           }
         }
+        Section("Health loading diagnostics") {
+          Text(health.healthDiagnosticSummary).font(.caption).textSelection(.enabled)
+          ShareLink("Share loading diagnostics", item: health.healthDiagnosticSummary)
+          if health.healthRecoveryRequired {
+            Button("Retry Health loading") { Task { await health.retryInterruptedHealthImport() } }
+          }
+        }
         Section("Status") {
           Button("Clear saved Health startup cache") { Task { await health.clearSavedHealthHistory() } }
           Text("Recent summaries are cached only on this device for up to seven days to open charts quickly. Clearing the cache does not delete Apple Health records.").font(.caption).foregroundStyle(.secondary)
