@@ -53,7 +53,7 @@ export function AnalyticsWorkspace({records,selectedDate,onSelect,grain="day"}:{
  </section>;
 }
 
-const bandColors={effort:"#df9355",recovery:"#c77883",signals:"#71aaba",coverage:"#939ba5"};
+const bandColors={effort:"#E47935",recovery:"#24456C",signals:"#83613D",coverage:"#DBC59F"};
 function Bands({items,x,height,left,right}:{items:Highlight[];x(date:string):number;height:number;left:number;right:number}) {
   return <>{items.map(h=>{const a=Math.max(left,x(h.start)),b=Math.min(right,x(new Date(dateTime(h.end)+86400000).toISOString().slice(0,10)));return b<=a?null:<rect key={h.id} x={a} y={16} width={Math.max(2,b-a)} height={height-56} fill={bandColors[h.kind]} opacity={.12}><title>{h.title}: {h.start} – {h.end}</title></rect>;})}</>;
 }

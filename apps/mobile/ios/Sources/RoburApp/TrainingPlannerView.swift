@@ -566,7 +566,7 @@ struct TrainingPlannerView: View {
   private func moveWeek(_ delta: Int) { weekOffset += delta; selectedDay = nil }
   private func hourLabel(_ hour: Int) -> String { hour == 24 ? "24:00" : String(format: "%02d:00", hour) }
   private func stateColor(_ state: PlanEntryState) -> Color {
-    switch state { case .suggested: return RoburStyle.orange.opacity(0.5); case .confirmed: return RoburStyle.blue; case .completed: return .teal }
+    switch state { case .suggested: return RoburStyle.orange.opacity(0.5); case .confirmed: return RoburStyle.blue; case .completed: return RoburStyle.orange }
   }
   private func stateSymbol(_ state: PlanEntryState) -> String {
     switch state { case .suggested: return "circle.dashed"; case .confirmed: return "circle.fill"; case .completed: return "checkmark.circle.fill" }

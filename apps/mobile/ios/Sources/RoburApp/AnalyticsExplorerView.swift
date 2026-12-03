@@ -223,7 +223,7 @@ struct AnalyticsExplorerView: View {
   @ChartContentBuilder private var bands: some ChartContent {
     ForEach(visibleHighlights) { event in
       RectangleMark(xStart: .value("Start", event.start), xEnd: .value("End", calendar.date(byAdding: .day, value: 1, to: event.end) ?? event.end))
-        .foregroundStyle(event.kind == .effort ? Color.orange.opacity(0.12) : Color.teal.opacity(0.09))
+        .foregroundStyle(event.kind == .effort ? Color.orange.opacity(0.12) : RoburStyle.blue.opacity(0.09))
     }
   }
   private var componentsChart: some View {
