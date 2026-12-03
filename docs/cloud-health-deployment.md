@@ -375,3 +375,10 @@ Account & sync offers a user-controlled diagnostic summary with version, OS and
 stage names; no Health values, account identity or credentials are included.
 This helps isolate real-device failures without treating fixture tests as proof
 that a reported crash is fixed.
+
+A device screenshot subsequently identified `Swift.CancellationError` in the
+history error banner. History imports now run in a service-owned task rather
+than inheriting a SwiftUI view task's cancellation. The serialized range queue
+still coalesces changes to the latest selection. Regression tests cancel the
+caller before and during an import and require the import to finish. Routine
+cancellation is not presented as a Health permission/data failure.

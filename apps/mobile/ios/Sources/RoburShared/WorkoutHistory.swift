@@ -277,3 +277,29 @@ struct HistoryRequestQueue {
     return pending
   }
 }
+
+/// Owns import lifetimes independently of SwiftUI's cancellable view tasks.
+@MainActor
+final class HistoryImportController {
+  private var queue = HistoryRequestQueue()
+  private var activeTask: Task<Void, Never>?
+
+  func run(range: HistoryRange, operation: @escaping @MainActor (HistoryRange) async -> Void) async {
+    guard queue.begin(range) else {
+      await activeTask?.value
+      return
+    }
+    let worker = Task {
+      var current = range
+      while true {
+        await operation(current)
+        guard let next = queue.finish() else { break }
+        _ = queue.begin(next)
+        current = next
+      }
+      activeTask = nil
+    }
+    activeTask = worker
+    await worker.value
+  }
+}

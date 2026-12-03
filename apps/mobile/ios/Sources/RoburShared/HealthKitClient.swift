@@ -54,7 +54,7 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var isLoadingHistory = false
   @Published private(set) var historyError: String?
   private var historyRequest = UUID()
-  private var historyQueue = HistoryRequestQueue()
+  private let historyImports = HistoryImportController()
   private var completedFreshHistory = false
   @Published private(set) var cachedHistoryDate: Date?
   func clearSavedHealthHistory() async { await HealthHistoryCache.shared.clear(); cachedHistoryDate = nil }
@@ -506,7 +506,12 @@ extension HealthKitClient {
 
   func loadHistory(range: HistoryRange) async {
     guard authorizationRequested, HKHealthStore.isHealthDataAvailable(), !healthRecoveryRequired else { return }
-    guard historyQueue.begin(range) else { return }
+    await historyImports.run(range: range) { selectedRange in
+      await self.performHistoryImport(range: selectedRange)
+    }
+  }
+
+  private func performHistoryImport(range: HistoryRange) async {
     historyRange = range
     importStage("history lookup")
     let request = UUID()
@@ -516,7 +521,6 @@ extension HealthKitClient {
     effortImportError = nil
     defer {
       if historyRequest == request { isLoadingHistory = false; defaults.set(false, forKey: "RoburHealthImportInProgress") }
-      if let next = historyQueue.finish() { Task { await self.loadHistory(range: next) } }
     }
     await refreshHealthAuthorizationReview()
     let now = Date()
@@ -597,6 +601,8 @@ extension HealthKitClient {
         workouts = localAnalyticsWorkouts.filter { $0.start >= visibleStart }
       }
       updateEffortStatus()
+    } catch is CancellationError {
+      // Cancellation is control flow, never a Health permission or data error.
     } catch {
       guard historyRequest == request else { return }
       historyError = "Unable to load history: \(error.localizedDescription). Pull to refresh to retry."
