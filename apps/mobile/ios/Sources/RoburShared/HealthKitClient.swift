@@ -69,12 +69,14 @@ final class HealthKitClient: ObservableObject {
     self.store = store
     self.defaults = defaults
     authorizationRequested = defaults.bool(forKey: Self.authorizationRequestKey)
+    #if os(iOS)
     healthRecoveryRequired = defaults.bool(forKey: "RoburHealthImportInProgress")
     if healthRecoveryRequired {
       let previous = defaults.string(forKey: "RoburHealthImportStage") ?? "Health loading"
       defaults.set(previous, forKey: "RoburHealthPreviousImportStage")
       lastError = "The previous Health refresh was interrupted at \(previous). Saved data stays available. Retry when ready."
     }
+    #endif
     #if os(iOS)
     if authorizationRequested {
       Task {
@@ -127,6 +129,7 @@ final class HealthKitClient: ObservableObject {
       return
     }
 
+    healthRecoveryRequired = false
     Task {
       do {
         try await store.requestAuthorization(toShare: Set<HKSampleType>(), read: readTypes)
