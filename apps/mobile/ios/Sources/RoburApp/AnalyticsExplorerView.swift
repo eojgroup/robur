@@ -70,6 +70,7 @@ struct AnalyticsExplorerView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         timelineCard
+        trainingGuidance
         supportingReports
         if !visibleHighlights.isEmpty { highlightsList }
         NavigationLink { FitnessHistoryView(embedded: true) } label: { Label("Training timeline & individual charts", systemImage: "chart.xyaxis.line") }
@@ -108,6 +109,13 @@ struct AnalyticsExplorerView: View {
     DisclosureGroup("Reports, scores & training details") {
       HealthOverviewView(compactOnly: true)
       TrainingReportView()
+    }.roburCard()
+  }
+  private var trainingGuidance: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label("Plan your next session", systemImage: "figure.cooldown").font(.headline)
+      ForEach(TrainingGuidance.suggestions(workouts: healthKit.analyticsWorkouts), id: \.self) { Text($0).font(.subheadline) }
+      Text("Based on recorded training, not injury prediction. Missing data and your goals matter; use your own recovery and how you feel.").font(.caption).foregroundStyle(.secondary)
     }.roburCard()
   }
   private var presetValues: [(String, [AnalyticsMetric])] {

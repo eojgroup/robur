@@ -46,7 +46,7 @@ function GoogleSignIn({ clientId, onToken }: { clientId: string; onToken(token: 
   return <><div ref={element} className="googleSignIn" />{error && <p role="alert">{error}</p>}</>;
 }
 
-import { TrainingReport } from "./TrainingReport";
+import { TrainingReport, TrainingRecommendations } from "./TrainingReport";
 import { AppleSignIn } from "./AppleSignIn";
 import { AccountHub } from "./AccountHub";
 import { AccountTraining } from "./AccountTraining";
@@ -141,7 +141,7 @@ function App() {
           {loading?<div className="loadingState">Reading your private dataset…</div>:<AnalyticsWorkspace records={records} selectedDate={selectedDate} onSelect={setSelectedDate} grain={grain}/>}
           {dashboard?.truncated && <p className="notice">Showing the latest 10,000 summaries. Choose a shorter range to inspect every record in that range.</p>}
         </section>
-        <details className="secondaryWorkspace"><summary>Reports, scores & training schedule</summary>
+        <TrainingRecommendations records={records}/><details className="secondaryWorkspace"><summary>Reports, scores & training schedule</summary>
         <section className="scoreSummary" aria-label="Current scores">
           <Score label="Recovery & readiness" value={number(latest?.data.recovery)} detail="One combined daily recovery score" />
           <Score label="Fitness progress" value={number(latest?.data.fitness)} detail="Longer-term personal fitness trend" />

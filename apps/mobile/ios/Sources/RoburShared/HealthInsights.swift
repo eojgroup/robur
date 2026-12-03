@@ -1,18 +1,18 @@
 import Foundation
 
-struct WorkoutHeartSample: Hashable, Sendable {
+struct WorkoutHeartSample: Codable, Hashable, Sendable {
   let date: Date
   let bpm: Double
 }
 
-struct WorkoutSplit: Hashable, Identifiable, Sendable {
+struct WorkoutSplit: Codable, Hashable, Identifiable, Sendable {
   var id: Int { index }
   let index: Int
   let minutes: Double
   let distanceKm: Double
 }
 
-struct DailyHealthMetrics: Identifiable, Hashable, Sendable {
+struct DailyHealthMetrics: Codable, Identifiable, Hashable, Sendable {
   var id: Date { date }
   let date: Date
   var sleepMinutes: Double? = nil

@@ -333,3 +333,26 @@ sit at 50. It compares patterns, not units or health quality. The date inspector
 always shows original recorded values and missing observations stay absent.
 Personal-baseline, recorded-unit, contribution and relationship modes remain in
 chart settings. Reports and training details sit below the main chart.
+
+## Local startup cache, import bounds and guidance (1.12)
+
+The native app keeps a device-local, protected summary cache in its Caches
+folder. It expires after seven days, excludes workout observations/splits and
+cloud account records, and is limited to 20MB. Charts can show saved summaries
+while a fresh Health read runs; a timestamp labels cached history. Account & sync
+provides a clear-cache action. No new cloud sharing is enabled by caching.
+
+Health sample reads use anchored batches of 1,000, one completion gate per page,
+a 30-second timeout and cancellation checks. Imports exceeding 20,000 samples
+fail with a visible message instead of allocating without a bound. Existing
+history stays visible during refresh; a successful import replaces the cache.
+
+Training guidance uses recorded minutes in the last seven days versus the
+preceding 21 days (weekly average), with at least six prior sessions and a record
+spanning 28 days. An increase above 25% prompts review; this is a product heuristic,
+not a validated safety boundary. Three recorded Apple effort ratings of 7/10 or
+higher prompt an easier-session option. Training mix prompts require three recent
+sessions; unknown categories and missing ratings remain unknown. Guidance is
+conditional on goals and recovery, never a diagnosis or injury prediction.
+The approach follows [AIS guidance on monitoring individual load and response](https://www.ausport.gov.au/ais/position_statements/training-load-in-relation-to-loading-and-unloading-phases-of-training);
+the numeric review prompts are Robur heuristics, not AIS prescriptions.

@@ -43,7 +43,7 @@ struct WorkoutEffortSelection: Hashable {
   let source: WorkoutEffortSource
 }
 
-struct WorkoutRecord: Identifiable, Hashable, Sendable {
+struct WorkoutRecord: Codable, Identifiable, Hashable, Sendable {
   let id: String
   let start: Date
   let end: Date
@@ -62,14 +62,14 @@ struct WorkoutRecord: Identifiable, Hashable, Sendable {
   var activityType: WorkoutActivity = .other
 }
 
-struct FitnessReading: Identifiable, Hashable {
+struct FitnessReading: Codable, Identifiable, Hashable {
   let id: String
   let date: Date
   let value: Double
   let metric: FitnessMetric
 }
 
-enum FitnessMetric: String, CaseIterable, Identifiable, Sendable {
+enum FitnessMetric: String, Codable, CaseIterable, Identifiable, Sendable {
   case cardio = "Cardio fitness", restingHR = "Resting HR", hrv = "HRV"
   case weight = "Weight", bodyFat = "Body fat", bmi = "BMI", height = "Height"
   case steps = "Steps", exercise = "Exercise", stand = "Stand time", energy = "Active energy", sleep = "Sleep"

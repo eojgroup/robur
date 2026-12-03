@@ -1,21 +1,21 @@
 {
   "recovery": {
-    "light": "#A94F16",
-    "dark": "#FFA453",
+    "light": "#AC491B",
+    "dark": "#FFA65A",
     "aliases": [
       "Recovery & readiness"
     ]
   },
   "fitness": {
-    "light": "#315A80",
-    "dark": "#93B7DD",
+    "light": "#24456C",
+    "dark": "#A6BFDE",
     "aliases": [
       "Fitness score"
     ]
   },
   "acuteLoad": {
-    "light": "#B44820",
-    "dark": "#E9865C",
+    "light": "#83613D",
+    "dark": "#DBC59F",
     "aliases": [
       "load",
       "Training demand",
@@ -24,34 +24,34 @@
     ]
   },
   "chronicLoad": {
-    "light": "#80643A",
-    "dark": "#CEB991",
+    "light": "#C06330",
+    "dark": "#F3B781",
     "aliases": []
   },
   "sleep": {
-    "light": "#52688D",
-    "dark": "#A7B7D4",
+    "light": "#4F5C78",
+    "dark": "#B8C6E0",
     "aliases": [
       "sleepMinutes"
     ]
   },
   "sleepDebt": {
-    "light": "#8B704F",
-    "dark": "#E1CAA8",
+    "light": "#775135",
+    "dark": "#DEC2A2",
     "aliases": [
       "Recent sleep shortfall"
     ]
   },
   "hrv": {
-    "light": "#526D60",
-    "dark": "#ABC8BA",
+    "light": "#AC491B",
+    "dark": "#FFA65A",
     "aliases": [
       "HRV \u00b7 SDNN"
     ]
   },
   "restingHR": {
-    "light": "#A35143",
-    "dark": "#EFA493",
+    "light": "#24456C",
+    "dark": "#A6BFDE",
     "aliases": [
       "Resting heart rate",
       "Resting HR",
@@ -59,54 +59,54 @@
     ]
   },
   "respiratoryRate": {
-    "light": "#667B8A",
-    "dark": "#B2C6D2",
+    "light": "#83613D",
+    "dark": "#DBC59F",
     "aliases": [
       "Respiratory rate"
     ]
   },
   "oxygen": {
-    "light": "#34717A",
-    "dark": "#95C6CD",
+    "light": "#C06330",
+    "dark": "#F3B781",
     "aliases": [
       "oxygenSaturation",
       "Blood oxygen"
     ]
   },
   "steps": {
-    "light": "#8B652B",
-    "dark": "#E5BD79",
+    "light": "#4F5C78",
+    "dark": "#B8C6E0",
     "aliases": [
       "activity",
       "Activity"
     ]
   },
   "exercise": {
-    "light": "#A55B28",
-    "dark": "#F6B37F",
+    "light": "#775135",
+    "dark": "#DEC2A2",
     "aliases": [
       "exerciseMinutes"
     ]
   },
   "stand": {
-    "light": "#596B80",
-    "dark": "#A5B6CA",
+    "light": "#AC491B",
+    "dark": "#FFA65A",
     "aliases": [
       "standMinutes",
       "Stand time"
     ]
   },
   "energy": {
-    "light": "#A34224",
-    "dark": "#F29978",
+    "light": "#24456C",
+    "dark": "#A6BFDE",
     "aliases": [
       "activeEnergyKcal",
       "Active energy"
     ]
   },
   "cardio": {
-    "light": "#3B6488",
-    "dark": "#A3C3E1",
+    "light": "#83613D",
+    "dark": "#DBC59F",
     "aliases": [
       "vo2Max",
       "VO\u2082 max",
@@ -114,41 +114,41 @@
     ]
   },
   "weight": {
-    "light": "#7A6757",
-    "dark": "#D2BCA8",
+    "light": "#C06330",
+    "dark": "#F3B781",
     "aliases": [
       "weightKg",
       "height"
     ]
   },
   "bodyFat": {
-    "light": "#877346",
-    "dark": "#DCCA9E",
+    "light": "#4F5C78",
+    "dark": "#B8C6E0",
     "aliases": [
       "bodyFatPercent",
       "Body fat"
     ]
   },
   "bmi": {
-    "light": "#6C737D",
-    "dark": "#BEC5CE",
+    "light": "#775135",
+    "dark": "#DEC2A2",
     "aliases": []
   },
   "consistency": {
-    "light": "#5D6551",
-    "dark": "#C5CBB1",
+    "light": "#AC491B",
+    "dark": "#FFA65A",
     "aliases": []
   },
   "strength": {
-    "light": "#7858A4",
-    "dark": "#C4A2EA",
+    "light": "#24456C",
+    "dark": "#A6BFDE",
     "aliases": [
       "strengthMinutes"
     ]
   },
   "endurance": {
-    "light": "#187B80",
-    "dark": "#71D2CE",
+    "light": "#83613D",
+    "dark": "#DBC59F",
     "aliases": [
       "Training duration",
       "trainingMinutes",
@@ -156,76 +156,76 @@
     ]
   },
   "mobility": {
-    "light": "#4E7C43",
-    "dark": "#ACD79E",
+    "light": "#C06330",
+    "dark": "#F3B781",
     "aliases": [
       "mobilityMinutes"
     ]
   },
   "sport": {
-    "light": "#AF601C",
-    "dark": "#F4BE7F",
+    "light": "#4F5C78",
+    "dark": "#B8C6E0",
     "aliases": [
       "sportMinutes"
     ]
   },
   "appleEffort": {
-    "light": "#B94F44",
-    "dark": "#FFA698",
+    "light": "#775135",
+    "dark": "#DEC2A2",
     "aliases": [
       "Apple effort"
     ]
   },
   "personalFeeling": {
-    "light": "#426EB0",
-    "dark": "#9FC3FF",
+    "light": "#AC491B",
+    "dark": "#FFA65A",
     "aliases": [
       "Your feeling"
     ]
   },
   "muscleChest": {
-    "light": "#A35143",
-    "dark": "#EFA493",
+    "light": "#24456C",
+    "dark": "#A6BFDE",
     "aliases": []
   },
   "muscleBack": {
-    "light": "#315A80",
-    "dark": "#93B7DD",
+    "light": "#83613D",
+    "dark": "#DBC59F",
     "aliases": []
   },
   "muscleShoulders": {
-    "light": "#7858A4",
-    "dark": "#C4A2EA",
+    "light": "#C06330",
+    "dark": "#F3B781",
     "aliases": []
   },
   "muscleArms": {
-    "light": "#A55B28",
-    "dark": "#F6B37F",
+    "light": "#4F5C78",
+    "dark": "#B8C6E0",
     "aliases": []
   },
   "muscleCore": {
-    "light": "#34717A",
-    "dark": "#95C6CD",
+    "light": "#775135",
+    "dark": "#DEC2A2",
     "aliases": []
   },
   "muscleQuads": {
-    "light": "#8B652B",
-    "dark": "#E5BD79",
+    "light": "#AC491B",
+    "dark": "#FFA65A",
     "aliases": []
   },
   "muscleHamstrings": {
-    "light": "#526D60",
-    "dark": "#ABC8BA",
+    "light": "#24456C",
+    "dark": "#A6BFDE",
     "aliases": []
   },
   "muscleGlutes": {
-    "light": "#B44820",
-    "dark": "#E9865C",
+    "light": "#83613D",
+    "dark": "#DBC59F",
     "aliases": []
   },
   "muscleCalves": {
-    "light": "#6C737D",
-    "dark": "#BEC5CE",
+    "light": "#C06330",
+    "dark": "#F3B781",
     "aliases": []
   }
 }

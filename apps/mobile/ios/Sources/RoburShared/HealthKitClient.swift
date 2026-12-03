@@ -54,6 +54,8 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var historyError: String?
   private var historyRequest = UUID()
   private var historyQueue = HistoryRequestQueue()
+  @Published private(set) var cachedHistoryDate: Date?
+  func clearSavedHealthHistory() async { await HealthHistoryCache.shared.clear(); cachedHistoryDate = nil }
   #endif
 
   private static let authorizationRequestKey = "RoburHealthKitAuthorizationRequested"
@@ -65,6 +67,17 @@ final class HealthKitClient: ObservableObject {
     self.store = store
     self.defaults = defaults
     authorizationRequested = defaults.bool(forKey: Self.authorizationRequestKey)
+    #if os(iOS)
+    if authorizationRequested {
+      Task {
+        guard let cached = await HealthHistoryCache.shared.read(), localDailyMetrics.isEmpty else { return }
+        localDailyMetrics = cached.days; localAnalyticsWorkouts = cached.workouts
+        workouts = cached.workouts.filter { $0.start >= (historyRange.startDate() ?? .distantPast) }
+        fitnessReference = cached.reference; cachedHistoryDate = cached.savedAt
+        analyticsHistoryStart = cached.workouts.map(\.start).min()
+      }
+    }
+    #endif
   }
 
   var statusText: String {
@@ -431,7 +444,6 @@ extension HealthKitClient {
   func loadHistory(range: HistoryRange) async {
     guard authorizationRequested, HKHealthStore.isHealthDataAvailable() else { return }
     guard historyQueue.begin(range) else { return }
-    if historyRange != range { workouts = []; fitnessReadings = [] }
     historyRange = range
     let request = UUID()
     historyRequest = request
@@ -498,6 +510,11 @@ extension HealthKitClient {
       fitnessReadings = history.readings.filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) && $0.date <= now }
       localDailyMetrics = history.days.filter { $0.date <= now }
       profile = profileResult
+      cachedHistoryDate = nil
+      let summaries = localAnalyticsWorkouts.prefix(20000).map { record in
+        var summary = record; summary.heartRateSamples = []; summary.splits = []; return summary
+      }
+      try? await HealthHistoryCache.shared.save(.init(savedAt: now, days: Array(localDailyMetrics.suffix(20000)), workouts: summaries, reference: reference))
       WidgetCenter.shared.reloadAllTimelines()
     } catch {
       guard historyRequest == request else { return }
@@ -899,13 +916,28 @@ extension HealthKitClient {
 
   private func historySamples(type: HKSampleType, start: Date, end: Date, options: HKQueryOptions = .strictStartDate) async throws -> [HKSample] {
     let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: options)
-    return try await withCheckedThrowingContinuation { continuation in
-      let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
-        sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)]) { @Sendable _, samples, error in
-        if let error { continuation.resume(throwing: error) }
-        else { continuation.resume(returning: samples ?? []) }
+    var anchor: HKQueryAnchor?, result: [HKSample] = []
+    let healthStore = store
+    while true {
+      try Task.checkCancellation()
+      let currentAnchor = anchor
+      let page: ([HKSample], HKQueryAnchor?) = try await withCheckedThrowingContinuation { continuation in
+        let gate = HealthQueryCompletionGate()
+        let query = HKAnchoredObjectQuery(type: type, predicate: predicate, anchor: currentAnchor, limit: 1000) { @Sendable query, samples, _, next, error in
+          guard gate.claim() else { return }; healthStore.stop(query)
+          if let error { continuation.resume(throwing: error) }
+          else { continuation.resume(returning: (samples ?? [], next)) }
+        }
+        healthStore.execute(query)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
+          guard gate.claim() else { return }; healthStore.stop(query)
+          continuation.resume(throwing: NSError(domain: "Robur.Health", code: 1, userInfo: [NSLocalizedDescriptionKey: "Health query timed out"]))
+        }
       }
-      store.execute(query)
+      result.append(contentsOf: page.0)
+      guard result.count <= 20000 else { throw NSError(domain: "Robur.Health", code: 2, userInfo: [NSLocalizedDescriptionKey: "Health history exceeds this device’s import limit. Existing summaries remain available."]) }
+      if page.0.count < 1000 || page.1 == nil { return result.sorted { $0.startDate > $1.startDate } }
+      anchor = page.1
     }
   }
 

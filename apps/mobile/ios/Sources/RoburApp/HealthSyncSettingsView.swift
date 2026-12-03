@@ -72,6 +72,8 @@ struct HealthSyncSettingsView: View {
           }
         }
         Section("Status") {
+          Button("Clear saved Health startup cache") { Task { await health.clearSavedHealthHistory() } }
+          Text("Recent summaries are cached only on this device for up to seven days to open charts quickly. Clearing the cache does not delete Apple Health records.").font(.caption).foregroundStyle(.secondary)
           if let origin { Link("Privacy & data retention", destination: origin.appending(path: "privacy")) }
           Text(cloud.status).font(.subheadline)
           if cloud.working { ProgressView() }

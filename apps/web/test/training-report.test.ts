@@ -32,3 +32,17 @@ describe("unified graph data",()=>{
   expect(context.find(s=>s.key==="muscleChest")?.points).toEqual([]);
  });
 });
+
+import { trainingGuidance } from "../src/TrainingReport";
+it("does not invent effort or infer load from an empty or short history",()=>{
+ expect(trainingGuidance([],new Date("2026-11-02"))[0]).toContain("No recent");
+ const advice=trainingGuidance(records,new Date("2026-11-02"));
+ expect(advice[0]).toContain("consistent recorded history");
+ expect(advice.some(s=>s.includes("recovery session next"))).toBe(false);
+});
+it("uses previous weeks as the baseline, deduplicates sessions and flags recorded imbalance",()=>{
+ const now=new Date("2026-12-01T12:00:00Z");
+ const data:HealthRecord[]=[1,2,3,8,11,14,17,20,23,29].map((days,i)=>({kind:"workout",id:String(i),observedAt:new Date(+now-days*86400000).toISOString(),data:{minutes:days<7?90:30,activityType:"running",appleEffort:8}}));
+ const advice=trainingGuidance([...data,data[0]],now).join(" ");
+ expect(advice).toContain("270 min");expect(advice).toContain("60 min/week");expect(advice).toContain("easier session");expect(advice).toContain("No strength");
+});
