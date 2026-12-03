@@ -157,7 +157,7 @@ struct AnalyticsExplorerView: View {
           if showHighlights { bands }
           ForEach(chartPoints) { point in
             LineMark(x: .value("Date", point.date), y: .value("Value", point.value), series: .value("Segment", "\(point.metric.rawValue)-\(point.segment)"))
-              .foregroundStyle(by: .value("Metric", point.metric.title)).lineStyle(StrokeStyle(lineWidth: 2.5))
+              .foregroundStyle(by: .value("Metric", point.metric.title)).lineStyle(metricLineStyle(point.metric))
           }
           ForEach(markedPoints) { point in
             PointMark(x: .value("Date", point.date), y: .value("Value", point.value))
@@ -173,6 +173,11 @@ struct AnalyticsExplorerView: View {
         .font(.caption).foregroundStyle(.secondary)
       Text("Touch and drag across the chart to inspect a day.").font(.caption).foregroundStyle(.secondary)
     }
+  }
+  private func metricLineStyle(_ metric: AnalyticsMetric) -> StrokeStyle {
+    let index = chosen.firstIndex(of: metric) ?? 0
+    let patterns: [[CGFloat]] = [[], [6, 3], [2, 3]]
+    return StrokeStyle(lineWidth: 2.5, dash: patterns[index % patterns.count])
   }
   private var metricLibrary: some View {
     NavigationStack {

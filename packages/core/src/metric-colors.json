@@ -43,8 +43,8 @@
     ]
   },
   "hrv": {
-    "light": "#AC491B",
-    "dark": "#FFA65A",
+    "light": "#24456C",
+    "dark": "#A6BFDE",
     "aliases": [
       "HRV \u00b7 SDNN"
     ]
