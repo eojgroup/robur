@@ -8,7 +8,9 @@ final class MetricAnalyticsTests: XCTestCase {
     let workout = WorkoutRecord(id: "session-a", start: start, end: start.addingTimeInterval(5400),
       title: "Strength", symbol: "dumbbell", minutes: 90, distanceKm: nil, energyKcal: nil,
       averageHeartRate: nil, source: "Test")
-    var duplicate = workout; duplicate.id = "SESSION-A"
+    let duplicate = WorkoutRecord(id: "SESSION-A", start: start, end: start.addingTimeInterval(5400),
+      title: "Strength", symbol: "dumbbell", minutes: 90, distanceKm: nil, energyKcal: nil,
+      averageHeartRate: nil, source: "Test")
     let annotations = [workout.id: WorkoutAnnotation(muscles: [.chest, .back])]
     let analysis = TrainingInsights.make(days: [], workouts: [], annotations: [:], maxHR: 190, now: now).recoveryAnalysis
     let series = MetricAnalytics.series(days: [], workouts: [workout, duplicate], analysis: analysis, now: now, annotations: annotations)
