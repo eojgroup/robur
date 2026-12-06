@@ -16,6 +16,7 @@ struct TodayOverviewView: View {
   @AppStorage("RoburMaxHeartRate") private var maxHR = 190.0
   @AppStorage("RoburStepsGoal") private var stepsGoal = 8000.0
   @AppStorage("RoburExerciseGoal") private var exerciseGoal = 30.0
+  @AppStorage("RoburRequestedInspector") private var requestedInspector = ""
   @State private var overview: WidgetHealthSummary?
   @State private var analysis: RecoveryAnalysis?
   @State private var readings: [AnalyticsMetric: [AnalyticsReading]] = [:]
@@ -50,7 +51,7 @@ struct TodayOverviewView: View {
     observedWorkspace
       .sheet(item: $draft) { TrainingPlanEditor(entry: $0, store: .shared, isNew: true) }
       .sheet(item: $detail) { WorkoutDetailView(workout: $0) }
-      .sheet(item: $routeWorkout) { NavigationStack { WorkoutRouteView(workout: $0) } }
+      .sheet(item: $routeWorkout) { workout in NavigationStack { WorkoutRouteView(workout: workout) } }
   }
   private var observedWorkspace: some View {
     workspace
@@ -58,6 +59,9 @@ struct TodayOverviewView: View {
       .task(id: request) { if initialCacheRead { await updateData() } }
       .task(id: plotKey) { await prepareChart() }
       .onChange(of: health.historyRange) { _, _ in selected = nil; Task { await updateData() } }
+      .onChange(of: requestedInspector, initial: true) { _, value in
+        if let target = AnalysisPanel(rawValue: value) { panel = target; requestedInspector = "" }
+      }
       .onChange(of: cloud.accountID) { _, _ in overview = nil; readings = [:]; signals = [] }
   }
   private var workspace: some View {
@@ -325,8 +329,10 @@ struct TodayOverviewView: View {
   }
   private func prepareChart() async {
     let key = plotKey
+    let days = Calendar.current.dateComponents([.day], from: start, to: Date()).day ?? 0
+    let grain: Calendar.Component = days > 1800 ? .month : days > 180 ? .weekOfYear : .day
     guard let result = try? await TrainingAnalysisWorker.shared.charts(series: readings, history: analysis?.history ?? [],
-      metrics: chosen, scale: scale, start: start, grain: nil, fitness: false, x: .acuteLoad, y: .recovery, lag: 0), !Task.isCancelled, key == plotKey else { return }
+      metrics: chosen, scale: scale, start: start, grain: grain, fitness: false, x: .acuteLoad, y: .recovery, lag: 0), !Task.isCancelled, key == plotKey else { return }
     chartData = result
   }
   private func refresh() async { await health.refreshTodaySnapshot(); await health.loadHistory(range: health.historyRange) }

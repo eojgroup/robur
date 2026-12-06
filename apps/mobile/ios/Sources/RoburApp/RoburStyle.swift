@@ -153,7 +153,10 @@ struct RoburRootView: View {
     .onOpenURL { url in
       if url.host == "today" { selectedTab = 0 }
       else if url.host == "progress" { selectedTab = 0 }
-      else if url.host == "workouts" || url.host == "train" || url.host == "muscles" || (url.host == "plan" && url.path.isEmpty) { selectedTab = 2 }
+      else if url.host == "muscles" {
+        UserDefaults.standard.set("Muscles", forKey: "RoburRequestedInspector"); selectedTab = 0
+      }
+      else if url.host == "workouts" || url.host == "train" || (url.host == "plan" && url.path.isEmpty) { selectedTab = 2 }
       else if TrainingPlannerStore.shared.open(url: url) { selectedTab = 2 }
     }
     .onChange(of: scenePhase) { _, phase in
