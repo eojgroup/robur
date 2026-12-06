@@ -78,104 +78,121 @@ struct TrainingPlannerView: View {
 
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          weekNavigation
-          syncStatus
-          Picker("Training view", selection: $overviewMode) {
-            ForEach(TrainingOverviewMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
-          }.pickerStyle(.segmented)
-          if overviewMode == .calendar {
-            TrainingCalendarView(week: week, events: store.calendarEvents, entries: store.entries,
-              isLoading: store.calendarEventsLoading, error: store.calendarEventsError,
-              calendarAccess: store.calendarAccess, onEdit: { store.focusedEntryID = $0 },
-              onConnect: {
-                Task { await store.requestCalendarAccess(); await store.loadCalendarEvents(in: week) }
-              }, selection: $selectedDay)
-          } else if overviewMode == .mix {
-            AdaptiveCardLayout { trainingMixCard; muscleCoverageCard }
-          } else {
-            overviewCard
-            visualPlanningCard
-          }
-          sessionsSection
-          if !healthKit.authorizationRequested {
-            Button("Connect Apple Health", systemImage: "heart.text.square") { healthKit.requestAuthorization() }
-              .buttonStyle(.bordered)
-          }
-          if let historyStart = healthKit.historyRange.startDate(), week.end < historyStart {
-            Button("Read all workout history", systemImage: "clock.arrow.circlepath") {
-              Task { await healthKit.loadHistory(range: .all) }
-            }.disabled(healthKit.isLoadingHistory)
-            Text("This week is outside the currently loaded Health history.").font(.caption).foregroundStyle(.secondary)
-          }
-          if healthKit.isLoadingHistory { ProgressView("Reading workout history…").font(.caption) }
-          if let historyError = healthKit.historyError { Text(historyError).font(.caption).foregroundStyle(.red) }
-          if let effortError = healthKit.effortImportError { Text(effortError).font(.caption).foregroundStyle(.secondary) }
-          DisclosureGroup {
-            Text("Nearby plan comparisons use the same activity and local day, starts within 3 hours, and durations between half and twice the plan. They are approximate and never mark a plan completed. A plan checked off in Robur or Reminders is separate from a workout recorded in Apple Health.")
-              .font(.caption).foregroundStyle(.secondary)
-          } label: { Text("How plan comparisons work").font(.caption) }
-          DisclosureGroup {
-            AdaptiveCardLayout { preferencesCard; calendarCard }
-          } label: {
-            Label("Suggestions & calendar settings", systemImage: "slider.horizontal.3").font(.headline)
-          }
-          .padding().background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 20))
-        }
-        .frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)
-      }
-      .background(RoburStyle.background)
+      observedPage
+        .alert("Training plan", isPresented: Binding(get: { resultMessage != nil }, set: { if !$0 { resultMessage = nil } })) {
+          if offerExtraSession { Button("Suggest one more session") { generatePlan(minimumNewSessions: 1) } }
+          Button("OK", role: .cancel) { }
+        } message: { Text(resultMessage ?? "") }
+    }
+  }
+
+  private var pageContent: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        weekNavigation
+        syncStatus
+        selectedOverview
+        sessionsSection
+        historyStatus
+        plannerDisclosures
+      }.frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)
+    }.background(RoburStyle.background)
       .navigationTitle("Train").navigationBarTitleDisplayMode(.inline)
       .searchable(text: $search, prompt: "Activity, muscle or notes")
-      .toolbar {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          Button { PhoneWorkoutRecorder.shared.presentationRequested = true } label: { Image(systemName: "play.circle") }
-            .accessibilityLabel("Start or continue a workout")
-          Menu {
-            Button("New session", systemImage: "plus") { createSession() }
-            Button("Suggest sessions", systemImage: "sparkles") { generatePlan() }.disabled(categories.isEmpty || generating)
-            Button("Choose week", systemImage: "calendar") { jumpDate = week.start; choosingWeek = true }
-            NavigationLink { WorkoutHistoryView() } label: { Label("Workout history", systemImage: "clock.arrow.circlepath") }
-          } label: { Image(systemName: "plus") }.accessibilityLabel("Training actions")
-        }
+  }
+  @ViewBuilder private var selectedOverview: some View {
+    Picker("Training view", selection: $overviewMode) {
+      ForEach(TrainingOverviewMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+    }.pickerStyle(.segmented)
+    if overviewMode == .calendar {
+      TrainingCalendarView(week: week, events: store.calendarEvents, entries: store.entries,
+        isLoading: store.calendarEventsLoading, error: store.calendarEventsError,
+        calendarAccess: store.calendarAccess, onEdit: { store.focusedEntryID = $0 },
+        onConnect: { Task { await store.requestCalendarAccess(); await store.loadCalendarEvents(in: week) } },
+        selection: $selectedDay)
+    } else if overviewMode == .mix {
+      AdaptiveCardLayout { trainingMixCard; muscleCoverageCard }
+    } else {
+      overviewCard
+      visualPlanningCard
+    }
+  }
+  @ViewBuilder private var historyStatus: some View {
+    if !healthKit.authorizationRequested {
+      Button("Connect Apple Health", systemImage: "heart.text.square") { healthKit.requestAuthorization() }.buttonStyle(.bordered)
+    }
+    if let historyStart = healthKit.historyRange.startDate(), week.end < historyStart {
+      Button("Read all workout history", systemImage: "clock.arrow.circlepath") {
+        Task { await healthKit.loadHistory(range: .all) }
+      }.disabled(healthKit.isLoadingHistory)
+      Text("This week is outside the currently loaded Health history.").font(.caption).foregroundStyle(.secondary)
+    }
+    if healthKit.isLoadingHistory { ProgressView("Reading workout history…").font(.caption) }
+    if let error = healthKit.historyError { Text(error).font(.caption).foregroundStyle(.red) }
+    if let error = healthKit.effortImportError { Text(error).font(.caption).foregroundStyle(.secondary) }
+  }
+  @ViewBuilder private var plannerDisclosures: some View {
+    DisclosureGroup {
+      Text("Nearby plan comparisons use the same activity and local day, starts within 3 hours, and durations between half and twice the plan. They are approximate and never mark a plan completed. A plan checked off in Robur or Reminders is separate from a workout recorded in Apple Health.")
+        .font(.caption).foregroundStyle(.secondary)
+    } label: { Text("How plan comparisons work").font(.caption) }
+    DisclosureGroup {
+      AdaptiveCardLayout { preferencesCard; calendarCard }
+    } label: {
+      Label("Suggestions & calendar settings", systemImage: "slider.horizontal.3").font(.headline)
+    }.padding().background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+  }
+  private var navigationPage: some View {
+    pageContent.toolbar {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        Button { PhoneWorkoutRecorder.shared.presentationRequested = true } label: { Image(systemName: "play.circle") }
+          .accessibilityLabel("Start or continue a workout")
+        Menu {
+          Button("New session", systemImage: "plus") { createSession() }
+          Button("Suggest sessions", systemImage: "sparkles") { generatePlan() }.disabled(categories.isEmpty || generating)
+          Button("Choose week", systemImage: "calendar") { jumpDate = week.start; choosingWeek = true }
+          NavigationLink { WorkoutHistoryView() } label: { Label("Workout history", systemImage: "clock.arrow.circlepath") }
+        } label: { Image(systemName: "plus") }.accessibilityLabel("Training actions")
       }
+    }
+  }
+  private var presentedPage: some View {
+    navigationPage
       .refreshable { await store.reconcile(); await healthKit.loadHistory(range: healthKit.historyRange) }
       .sheet(item: $selectedWorkout) { WorkoutDetailView(workout: $0) }
-      .sheet(isPresented: $choosingWeek) {
-        NavigationStack {
-          DatePicker("Training week", selection: $jumpDate, displayedComponents: .date).datePickerStyle(.graphical).padding()
-            .navigationTitle("Choose week")
-            .toolbar {
-              Button("Show week") {
-                let current = Calendar.current.dateInterval(of: .weekOfYear, for: Date())?.start ?? Date()
-                let target = Calendar.current.dateInterval(of: .weekOfYear, for: jumpDate)?.start ?? jumpDate
-                weekOffset = Calendar.current.dateComponents([.weekOfYear], from: current, to: target).weekOfYear ?? 0
-                selectedDay = nil; choosingWeek = false
-              }
-            }
-        }.presentationDetents([.medium, .large])
-      }
+      .sheet(isPresented: $choosingWeek) { weekPicker }
+      .sheet(item: Binding(get: { store.entries.first { $0.id == store.focusedEntryID } },
+        set: { if $0 == nil { store.focusedEntryID = nil } })) { entry in
+          TrainingPlanEditor(entry: entry, store: store)
+        }
+      .sheet(item: $newEntry) { TrainingPlanEditor(entry: $0, store: store, isNew: true) }
+  }
+  private var loadingPage: some View {
+    presentedPage
       .task { await store.reconcile() }
       .task(id: healthKit.analyticsWorkouts) { await updateMuscleProjection() }
       .onChange(of: journal.annotations) { _, _ in Task { await updateMuscleProjection() } }
       .task(id: week.start) { await store.loadCalendarEvents(in: week) }
+  }
+  private var observedPage: some View {
+    loadingPage
       .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await store.reconcile() } } }
-      .sheet(item: Binding(get: { store.entries.first { $0.id == store.focusedEntryID } },
-                           set: { if $0 == nil { store.focusedEntryID = nil } })) { entry in
-        TrainingPlanEditor(entry: entry, store: store)
-      }
-      .sheet(item: $newEntry) { entry in TrainingPlanEditor(entry: entry, store: store, isNew: true) }
-      .onChange(of: store.actionMessage) { _, message in
-        if message != nil { presentCalendarResult() }
-      }
+      .onChange(of: store.actionMessage) { _, message in if message != nil { presentCalendarResult() } }
       .onChange(of: store.focusedEntryID) { _, _ in presentCalendarResult(); restoreCalendarWindow() }
       .onChange(of: newEntry?.id) { _, _ in presentCalendarResult(); restoreCalendarWindow() }
-      .alert("Training plan", isPresented: Binding(get: { resultMessage != nil }, set: { if !$0 { resultMessage = nil } })) {
-        if offerExtraSession { Button("Suggest one more session") { generatePlan(minimumNewSessions: 1) } }
-        Button("OK", role: .cancel) { }
-      } message: { Text(resultMessage ?? "") }
-    }
+  }
+  private var weekPicker: some View {
+    NavigationStack {
+      DatePicker("Training week", selection: $jumpDate, displayedComponents: .date).datePickerStyle(.graphical).padding()
+        .navigationTitle("Choose week")
+        .toolbar { Button("Show week") { showChosenWeek() } }
+    }.presentationDetents([.medium, .large])
+  }
+  private func showChosenWeek() {
+    let current = Calendar.current.dateInterval(of: .weekOfYear, for: Date())?.start ?? Date()
+    let target = Calendar.current.dateInterval(of: .weekOfYear, for: jumpDate)?.start ?? jumpDate
+    weekOffset = Calendar.current.dateComponents([.weekOfYear], from: current, to: target).weekOfYear ?? 0
+    selectedDay = nil; choosingWeek = false
   }
 
   private var weekNavigation: some View {
