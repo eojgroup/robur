@@ -34,6 +34,7 @@ struct TrainingPlannerView: View {
   @State private var search = ""
   @State private var choosingWeek = false
   @State private var jumpDate = Date()
+  @State private var muscleProjection = MuscleTrainingProjection.make(workouts: [], annotations: [:])
 
   init(store: TrainingPlannerStore? = nil) {
     _store = StateObject(wrappedValue: store ?? .shared)
@@ -95,6 +96,7 @@ struct TrainingPlannerView: View {
             AdaptiveCardLayout { trainingMixCard; muscleCoverageCard }
           } else {
             overviewCard
+            visualPlanningCard
           }
           sessionsSection
           if !healthKit.authorizationRequested {
@@ -124,7 +126,7 @@ struct TrainingPlannerView: View {
         .frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)
       }
       .background(RoburStyle.background)
-      .navigationTitle("Training").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("Train").navigationBarTitleDisplayMode(.inline)
       .searchable(text: $search, prompt: "Activity, muscle or notes")
       .toolbar {
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -155,6 +157,8 @@ struct TrainingPlannerView: View {
         }.presentationDetents([.medium, .large])
       }
       .task { await store.reconcile() }
+      .task(id: healthKit.analyticsWorkouts) { await updateMuscleProjection() }
+      .onChange(of: journal.annotations) { _, _ in Task { await updateMuscleProjection() } }
       .task(id: week.start) { await store.loadCalendarEvents(in: week) }
       .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await store.reconcile() } } }
       .sheet(item: Binding(get: { store.entries.first { $0.id == store.focusedEntryID } },
@@ -210,6 +214,10 @@ struct TrainingPlannerView: View {
       .chartYAxis { AxisMarks(position: .leading) }
       .chartYAxisLabel("min").frame(height: 135)
       HStack(spacing: 4) { ForEach(days, id: \.self) { day in dayButton(day) } }
+      if let selectedDay {
+        Button("Plan \(selectedDay.formatted(.dateTime.weekday(.wide)))", systemImage: "plus.circle") { createSession() }
+          .buttonStyle(.bordered)
+      }
     }.padding(14).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 18))
       .accessibilityIdentifier("training-week-overview")
   }
@@ -295,6 +303,27 @@ struct TrainingPlannerView: View {
     }.roburCard()
   }
 
+  private var visualPlanningCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("BUILD YOUR NEXT SESSION").font(.caption.monospaced().weight(.semibold)).tracking(1).foregroundStyle(RoburStyle.orange)
+      Text("Choose a muscle. Start a plan.").font(.title2.bold())
+      MuscleBodyMap(coverage: muscleProjection.exposure, onSelect: { createSession(muscle: $0) })
+        .frame(maxWidth: 300).frame(maxWidth: .infinity)
+      Text(muscleProjection.coverageText).font(.caption).foregroundStyle(.secondary)
+      Text("Orange: tagged in 7 days · Brown: earlier in 28 days · Green: no recent tags · Grey: unknown. Tap to open an editable draft. Tags describe recorded exposure, not recovery.")
+        .font(.caption2).foregroundStyle(.secondary)
+      ViewThatFits(in: .horizontal) {
+        HStack { quickPlanButtons }
+        VStack(alignment: .leading) { quickPlanButtons }
+      }
+    }.roburCard()
+  }
+  @ViewBuilder private var quickPlanButtons: some View {
+    Button("Strength", systemImage: "dumbbell") { createSession() }.buttonStyle(.bordered)
+    Button("Easy run", systemImage: "figure.run") { createSession(activity: .running) }.buttonStyle(.bordered)
+    Button("Mobility", systemImage: "figure.flexibility") { createSession(activity: .mobility) }.buttonStyle(.bordered)
+  }
+
   private var muscleCoverageCard: some View {
     VStack(alignment: .leading, spacing: 12) {
       Label("Muscle coverage", systemImage: "figure.strengthtraining.traditional").font(.headline)
@@ -304,7 +333,7 @@ struct TrainingPlannerView: View {
         let performed = weekWorkouts.filter { $0.activityType.category == .strength &&
           (journal.annotations[$0.id]?.muscles.contains(muscle) ?? false) }.count
         HStack {
-          Text(muscle.rawValue).font(.caption)
+          Text(muscle.latinName).font(.caption)
           Spacer()
           Text("\(planned)").foregroundStyle(RoburStyle.blue)
           Text("/").foregroundStyle(.secondary)
@@ -556,12 +585,14 @@ struct TrainingPlannerView: View {
     Task { await store.loadCalendarEvents(in: week) }
   }
 
-  private func createSession() {
-    let nextHour = Calendar.current.nextDate(after: Date(), matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? Date()
-    var start = nextHour
-    if let targetDay = selectedDay ?? (weekOffset == 0 ? nil : week.start),
-       let date = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: targetDay) { start = date }
-    newEntry = PlanEntry(activity: .functionalStrength, startDate: start, durationMinutes: 30, state: .confirmed)
+  private func createSession(activity: WorkoutActivity = .functionalStrength, muscle: MuscleGroup? = nil) {
+    let day = selectedDay ?? (weekOffset == 0 ? nil : week.start)
+    newEntry = TrainingPlanSeed.make(activity: activity, muscle: muscle, day: day)
+  }
+  private func updateMuscleProjection() async {
+    let workouts = healthKit.analyticsWorkouts, annotations = journal.annotations
+    let result = await MusclePlanningWorker.shared.make(workouts: workouts, annotations: annotations)
+    if !Task.isCancelled { muscleProjection = result }
   }
   private func moveWeek(_ delta: Int) { weekOffset += delta; selectedDay = nil }
   private func hourLabel(_ hour: Int) -> String { hour == 24 ? "24:00" : String(format: "%02d:00", hour) }
@@ -846,5 +877,12 @@ private struct TrainingOverlapPreview: View {
     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: .dateTime.hour().minute()) } }
     .frame(height: 100)
     .accessibilityLabel("Your workout overlaps the calendar or planned sessions shown below")
+  }
+}
+
+private actor MusclePlanningWorker {
+  static let shared = MusclePlanningWorker()
+  func make(workouts: [WorkoutRecord], annotations: [String: WorkoutAnnotation]) -> MuscleTrainingProjection {
+    MuscleTrainingProjection.make(workouts: workouts, annotations: annotations)
   }
 }

@@ -42,6 +42,11 @@ try {
   assert.equal(dashboard.counts.daily, 1); assert.equal(dashboard.counts.quantity, 1); assert.equal(dashboard.counts.fitness, 1);
   assert.equal(dashboard.records.length, 3);
   assert.equal(dashboard.records.find(r => r.kind === "daily")?.data.steps, 9000);
+  // Match the runtime SQL path: a second device cannot erase categories it lacks.
+  await store.saveBatch(owner, { ...batch, sourceDeviceId: "synthetic-second-device", capturedAt: new Date().toISOString(),
+    records: [{ ...batch.records[0], data: { steps: null, exerciseMinutes: 30 } }] });
+  assert.deepEqual((await store.dashboard(owner, "1970-01-01T00:00:00Z")).records.find(r => r.kind === "daily")?.data,
+    { steps: 9000, exerciseMinutes: 30 });
   assert.equal(dashboard.records.find(r => r.kind === "workout")?.data.heartRateSamples, undefined);
   assert.deepEqual((await store.dashboard(other, "1970-01-01T00:00:00Z")).records, []);
   const event = {id:randomUUID().toUpperCase(),kind:"plan" as const,updatedAt:capturedAt,deleted:false,data:{activity:"running",startDate:capturedAt,durationMinutes:30,muscles:[],state:"confirmed"}};

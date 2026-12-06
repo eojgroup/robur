@@ -1,124 +1,157 @@
-> Current deployment: Cloud Run + PostgreSQL 17 in `robur-505508`, London.
-> See [cloud deployment and account sync](cloud-health-deployment.md). The GKE
-> design below is retained as historical documentation and is not deployed.
+# Robur architecture
 
-# Robur technical structure
+Robur is a native Apple Health client with a private, optional account cloud and
+an authenticated web dashboard. The active deployment is Cloud Run and Cloud SQL
+in project `robur-505508`, London (`europe-west2`). The older GKE configuration in
+`infra/gcp/terraform` and `infra/k8s` is retained for history and is not deployed.
 
-Robur is a monorepo for a native Apple HealthKit experience and a web dashboard.
-Its web release is deployed on GKE with a small Node/Express API and private
-Cloud SQL database. This is an evaluation-scale architecture with explicit cost
-and availability trade-offs, not a scale-to-zero static-hosting setup.
+## Experience and data flow
 
-## Applications
-
-### Web
-
-`apps/web` is a Vite + React operational dashboard. Its styling takes the
-operational hierarchy, tokenized surfaces, data typography, focus handling,
-reduced-motion behavior, and mobile safe-area care of Claritas as principles,
-without reusing Claritas branding, content, or assets.
-
-The web image is served by Nginx in GKE. The current dashboard still renders
-the shared demo snapshot; deploying the API does not by itself authorize or
-implement HealthKit upload from an Apple device.
-
-### API and data services
-
-`apps/api` is a Node/Express service behind the same GKE Ingress as the web
-application. The Ingress routes `/api` to the API and `/` to the web service.
-The API uses a Cloud SQL Auth Proxy sidecar to reach a private-IP Postgres 15
-instance. It has a workload-specific Google service account for Cloud SQL,
-Pub/Sub publishing, and read access to the server-side HealthKit ingest token.
-
-The token is mounted from Secret Manager through the GKE Secret Manager CSI
-driver. It is a server credential only: it must never be embedded in the iOS
-app, Watch app, browser bundle, source repository, or a command line.
-
-### Apple clients
-
-`apps/mobile/ios` contains the SwiftUI iPhone/iPad app
-(`com.eojgroup.robur`) and embedded watchOS app
-(`com.eojgroup.robur.watchkitapp`). The clients request HealthKit read access
-and calculate workouts, sleep, resting heart rate, HRV, and training totals on
-device. The Watch is a local companion surface; it is not a server-synced
-HealthKit client.
-
-## Deployment and identity flow
+The native flow is **Today → Progress → Train → Account**. Today shows recovery,
+fitness, measured cardio fitness, a training spectrum, reviewed muscle exposure
+and general Health observations. Progress retains the combined timeline,
+contribution charts, original values, correlations, reports and methodology.
+Train combines the existing calendar and session workflow with direct session
+drafts from a muscle diagram. Saving and calendar export remain explicit editor
+actions. Account controls identity, devices, Health upload scope and deletion.
 
 ```text
-GitHub Actions on trusted main
-  -> GitHub OIDC, short-lived credentials only
-  -> Artifact Registry (web and API images)
-  -> regional GKE control plane / one-zone workload node
-      -> Nginx web pod
-      -> API pod + Cloud SQL Auth Proxy
-          -> private Cloud SQL Postgres
-          -> Secret Manager and Pub/Sub through workload identity
-  -> GKE Ingress + Google-managed certificate
-  -> robur.fit after the registrar A-record cutover
+Apple HealthKit on iPhone / iPad
+  → paged, time-bounded import owned by HealthKitClient
+  → protected local history cache (no raw sample arrays)
+  → TrainingAnalysisWorker actor (shared historical scoring)
+      → Today overview and Progress explorer
+      → bounded device-only widget projection
+  → optional, consented account upload
+      → authenticated owner-scoped API
+      → PostgreSQL records, plans and reviews
+      → web overview / another signed-in Apple device
 ```
 
-`infra/gcp/terraform` declares the cloud resources and identities;
-`infra/k8s` declares workloads, services, migrations, the managed certificate,
-and Ingress. GitHub Actions authenticates using Workload Identity Federation,
-not a downloaded Google service-account key. The state bucket is versioned for
-recovery and deletes archived state versions after 90 days.
+HealthKit remains the source of Apple observations. Account records supplement
+missing fields on other devices; they are not written back into HealthKit or
+re-uploaded as if newly measured on that device. Planned sessions and recorded
+workouts are different records. Checking off a plan does not manufacture a
+HealthKit workout. Muscle highlights come from saved review tags rather than
+inferred muscle activation.
 
-## Deliberate cost and availability boundary
+## Responsive import and caches
 
-The GKE cluster control plane is regional (`europe-west2`), but its sole node
-pool is pinned to one zone (`europe-west2-b`) and contains one preemptible
-custom E2 node with two vCPUs and 4 GB of memory (`e2-custom-2-4096`). That is
-the important cost boundary: a normal regional node pool would create workload
-capacity across three zones. A one-zone Spot/preemptible pool is cheaper but
-can be interrupted and is not highly available.
+`HealthKitClient` owns each import independently of the SwiftUI task that starts
+it. Changing a graph or leaving a screen cannot cancel the underlying import.
+A serial request controller coalesces requests; daily summaries are published
+before workout/effort processing finishes. Queries have page/sample bounds and
+timeouts. Missing or failed optional categories do not block other data.
+Workout heart-rate details and splits are loaded on demand instead of importing
+all raw samples on startup. An interrupted-import recovery state allows an
+explicit retry while preserving existing data.
 
-Cloud SQL is `db-custom-1-3840`, zonal, private-IP only, encrypted in transit,
-backed up with point-in-time recovery, and configured `ALWAYS` on. It is a
-fixed recurring cost even with no traffic. The first Ingress also creates an
-external Application Load Balancer, which is another recurring/usage-based
-cost. Artifact Registry keeps five recent images and deletes images older than
-14 days; the event topic has one-day retention.
+`HealthHistoryCache` stores bounded daily summaries, workouts without raw heart
+samples or splits, a reference baseline on the device; fitness readings are reconstructed from these summaries.
+The file uses complete-until-first-authentication data protection and is excluded
+from backup. It restores before a network or Health refresh, is freshness/range
+aware and rejects oversized, future-dated or malformed caches. Cached
+values stay visible during refresh. Local health-summary changes have a separate
+revision from a lightweight current-day refresh, so automatic uploads do not
+miss a completed history import.
 
-There is no automatic scale-to-zero or automatic cost shutdown in this design.
-Cloud Billing budgets must be created manually by a billing-account
-administrator and are alerts, not hard caps. GKE and Cloud SQL deletion
-protection intentionally make a later teardown a reviewed operational change.
+An owner-keyed, protected account-summary cache makes previously synced data
+available on a subsequent launch. It is cleared on account disconnection,
+revocation and deletion. Cloud cache status is shown until the next successful
+sync. User data never crosses account cache keys.
 
-## Domain and TLS
+`TrainingAnalysisWorker` serializes scoring away from the main actor and reuses
+matching summary and analytics snapshots briefly. Today builds a bounded
+projection on a separate actor. Graphs render bounded series; missing data stays
+missing instead of becoming zero or an invented trend.
 
-The GKE deploy workflow creates the Ingress and its `ManagedCertificate`. It
-prints the allocated external IP in its run summary. The DNS owner must replace
-the root `A` record for `robur.fit` with that exact IP and preserve unrelated
-DNS records. Google-managed TLS becomes active only after public DNS resolves
-to the Ingress. Treat the IP as a deployment output: if the Ingress is deleted
-and recreated, obtain the new output and repeat the cutover.
+## Widgets
 
-## Legacy Firebase state
+Recovery, fitness trajectory, general Health signals and muscle exposure have
+widget views. The iOS app writes a maximum 64 KiB summary to a dedicated shared
+keychain access group. It contains dated aggregates, bounded trend points and
+muscle counts, without raw Health observations, workout notes or account
+credentials. The item uses `AfterFirstUnlockThisDeviceOnly`, with keychain
+synchronization disabled. Existing credential groups remain first in each
+app's entitlement list so adding the overview group does not move credentials.
+See [Apple's keychain sharing model](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps).
 
-The GCP project has an irreversible, dormant Firebase association/default
-site from an earlier static-hosting experiment. It is not part of the active
-architecture: no Firebase configuration, Terraform root, GitHub workflow, or
-runtime resource remains in this repository. Its unverified `robur.fit`
-custom-domain mapping and dedicated GitHub deploy identity have been removed.
-Do not use a Firebase URL, token, service-account key, or DNS record for this
-deployment.
+Widgets use the app's actual scores and methodology when that projection is
+available, show freshness and request a future timeline refresh. A limited,
+bounded local HealthKit fallback supports a widget before the app has produced
+its projection. Watch widgets use the Watch's available Health data; the iOS
+keychain projection is not transported to the Watch. Widget refresh timing is
+controlled by WidgetKit, not a promise of continuous background processing.
 
-## CI/CD
+## Interpretation and Health scope
 
-The repository has exactly three workflows:
+Recovery and fitness are transparent Robur wellness indices, versioned in
+`RecoveryInsights`, not clinical or injury-risk scores. Coverage, baseline days
+and score components remain inspectable. VO₂ max is a dated Health observation;
+strength or sport minutes are not converted into measured aerobic fitness.
+Training labels can contextualize complementary activities, but cannot measure
+coordination, muscle strength or biological muscle recovery.
 
-- **Build Apple clients** (`apple-build.yml`) compiles the Apple targets on
-  relevant push/PR changes. TestFlight distribution is a separate manual
-  `main` dispatch.
-- **Terraform Infrastructure Deployment** (`terraform-deploy.yml`) validates
-  and applies infrastructure on trusted `main` infrastructure changes, or on
-  an explicit production dispatch. It also hosts the CI Repair Agent job.
-- **Build and Deploy to GKE** (`gke-deploy.yml`) validates deployable changes
-  on PRs and builds/deploys web/API images on relevant trusted `main` pushes.
+Readers cover workouts and effort, sleep, steps, exercise and stand time,
+active energy, resting heart rate, HRV (SDNN), cardio fitness, respiratory rate,
+oxygen saturation and body measurements. Availability depends on hardware,
+recorded observations and the user's chosen permissions. This is not a claim to
+read every HealthKit type, medical record, ECG or clinical category. Additional
+categories need explicit permission, unit/aggregation semantics and UI context.
 
-The repair job is deliberately integrated into the Terraform workflow so it
-does not add a fourth workflow. It receives only a failed-run reference,
-revalidates that the referenced run is a trusted failed `main` push or manual
-dispatch, and can open a draft PR using a reviewed mechanical recipe. Details are in
-[CI Repair Agent](ci-repair-agent.md).
+## Optional cross-device cloud
+
+Health upload defaults to off. Signing in syncs account plans and reviews;
+it does not automatically authorize Health export. Users separately select
+Health sync, detailed samples and workout reviews. Automatic Health upload is
+restricted to the recent 90-day summary window and strips raw samples/reviews.
+Manual full-history or detailed export follows the chosen scope. Upload batches
+are validated server-side and scoped to the authenticated owner. Deletion and
+consent endpoints remain part of account management.
+
+Apple Health data is used for the user's own health and fitness features, not
+advertising or data brokerage. Robur does not store Health data through iCloud.
+Cloud SQL retains seven daily backups; deleted records can remain in those
+backups until expiry, and operators must reapply deletion requests after a
+restore before opening the service. See [cloud deployment and retention](cloud-health-deployment.md)
+and [Apple's Health privacy requirements](https://developer.apple.com/app-store/review/guidelines/#health-and-health-research).
+
+## Live services and identity
+
+| Service | Current deployment |
+| --- | --- |
+| Web and Node API | `robur-health`, Cloud Run, minimum 0 / maximum 1 instance |
+| Managed accounts | Dedicated `robur-identity` Keycloak service, separate Robur realm |
+| PostgreSQL | `robur-health-sql`, PostgreSQL 17, `db-f1-micro`, fixed 10 GB SSD |
+| Application database | `robur`, restricted runtime database login |
+| Identity database | `robur_identity`, isolated database and login on the same instance |
+| Secrets and deployment | Secret Manager; GitHub OIDC; separate runtime and migration identities |
+
+The application is at https://robur-health-ydne76eqcq-nw.a.run.app.
+The identity issuer is
+https://robur-identity-112122569407.europe-west2.run.app/realms/robur.
+Keycloak provides registration, password, MFA and session/account controls.
+Legacy native Google and Apple sign-in paths remain supported; the Keycloak
+Google/Apple brokers and email delivery require separately configured provider
+and SMTP secrets. An implementation is not evidence those external credentials
+have been supplied.
+
+Cloud SQL is the always-on cost. Both application and identity compute can
+scale to zero, with cold-start latency. This is a single-zone beta with bounded
+instance count and storage, not a high-availability deployment. Budget alerts
+are not spending caps. This redesign adds no cloud service or larger instance.
+
+## Delivery and verification
+
+`apple-build.yml` compiles iPhone/iPad, Watch and widget targets, runs native
+regression tests and captures light/dark phone/tablet previews. Trusted main
+pushes archive and distribute to TestFlight after those checks pass.
+`cloud-run-deploy.yml` validates web/API code, builds the immutable application
+image, migrates the database, configures identity and deploys the cloud service.
+Apple diagnostics is a separate manual workflow. Legacy GKE/Terraform deployment
+gates remain disabled.
+
+Changes are collected into one reviewed main push to avoid duplicate Apple
+archives and cloud builds. A successful simulator/build pipeline verifies the
+release artifacts; a physical-device Health import still needs real-device
+confirmation when no crash report is available.

@@ -7,8 +7,16 @@ actor WidgetHealthCache {
   private var pending: Task<WidgetHealthSummary, Never>?
   private var cached: WidgetHealthSummary?
   func read() async -> WidgetHealthSummary {
+    #if os(iOS)
+    if let shared = await WidgetOverviewStore.shared.read(), !shared.isStale(at: Date()) {
+      // Do not retain an account-derived app snapshot in the fallback cache.
+      // A sign-out clears the keychain item; the next timeline then uses only
+      // approved on-device Health readings, without a 15-minute account residue.
+      return shared
+    }
+    #endif
     if let cached, Date().timeIntervalSince(cached.refreshedAt) >= 0,
-      Date().timeIntervalSince(cached.refreshedAt) < 5 { return cached }
+      Date().timeIntervalSince(cached.refreshedAt) < 900 { return cached }
     if let pending { return await pending.value }
     let task = Task { await WidgetHealthReader().read() }
     pending = task
@@ -16,6 +24,7 @@ actor WidgetHealthCache {
     cached = result; pending = nil
     return result
   }
+
 }
 
 /// Reads only types already approved in the containing app. Never prompts from a widget.
@@ -51,18 +60,21 @@ final class WidgetHealthReader: @unchecked Sendable {
         title: "Workout", symbol: "figure.run", minutes: workout.duration / 60,
         distanceKm: workout.totalDistance?.doubleValue(for: .meterUnit(with: .kilo)), energyKcal: nil,
         averageHeartRate: workout.statistics(for: hrType)?.averageQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute())),
-        source: "Health")
+        source: "Health", activityType: WorkoutActivity.fromHealthKit(workout.workoutActivityType))
     }
-    return WidgetHealthSummary.make(days: days, workouts: records, now: now)
+    var summary = WidgetHealthSummary.make(days: days, workouts: records, now: now)
+    // Direct Health access cannot read the app's private workout review journal.
+    summary.muscleTraining = nil
+    return summary
   }
 
   private func samples(type: HKSampleType, from start: Date, to end: Date) async -> [HKSample] {
     await withCheckedContinuation { continuation in
       let gate = HealthQueryCompletionGate()
       let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: [])
-      let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { [store] query, samples, _ in
+      let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: 5000, sortDescriptors: nil) { [store] query, samples, _ in
         guard gate.claim() else { return }; store.stop(query)
-        continuation.resume(returning: samples ?? [])
+        continuation.resume(returning: (samples?.count ?? 0) >= 5000 ? [] : samples ?? [])
       }
       store.execute(query)
       DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [store] in

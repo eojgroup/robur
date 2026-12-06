@@ -54,6 +54,16 @@ end
   %w[NSHealthShareUsageDescription NSHealthUpdateUsageDescription].each do |key|
     abort "Missing HealthKit purpose string #{key} in #{app_name}" if plist[key].to_s.strip.empty?
   end
+  if %w[RoburApp RoburWidgets].include?(app_name)
+    entitlement_file = app_name == "RoburApp" ? "Robur.entitlements" : "RoburWidgets.entitlements"
+    entitlements = Xcodeproj::Plist.read_from_path(File.join(__dir__, "Sources", app_name, entitlement_file))
+    groups = entitlements.fetch("keychain-access-groups", [])
+    shared_group = "$(AppIdentifierPrefix)com.eojgroup.robur.overview"
+    private_group = app_name == "RoburApp" ? "$(AppIdentifierPrefix)com.eojgroup.robur" : "$(AppIdentifierPrefix)com.eojgroup.robur.widgets"
+    abort "#{app_name}: preserve the private default keychain group first" unless groups.first == private_group
+    abort "#{app_name}: widget projection access group is missing" unless groups.include?(shared_group)
+    abort "#{app_name}: runtime overview group must match signing entitlements" unless plist["RoburOverviewKeychainGroup"] == shared_group
+  end
 end
 project = Xcodeproj::Project.open(project_path)
 {

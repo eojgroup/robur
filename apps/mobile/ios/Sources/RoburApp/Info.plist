@@ -69,5 +69,7 @@
       </array>
     </dict>
   </array>
+  <key>RoburOverviewKeychainGroup</key>
+  <string>$(AppIdentifierPrefix)com.eojgroup.robur.overview</string>
 </dict>
 </plist>

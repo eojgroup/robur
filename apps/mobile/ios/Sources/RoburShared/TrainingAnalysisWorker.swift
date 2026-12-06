@@ -25,6 +25,9 @@ actor TrainingAnalysisWorker {
   private var cachedRequest: TrainingAnalysisRequest?
   private var cachedSummary: InsightsSummary?
   private var calculatedAt: Date?
+  private var cachedAnalyticsRequest: TrainingAnalysisRequest?
+  private var cachedAnalytics: TrainingAnalyticsSnapshot?
+  private var analyticsCalculatedAt: Date?
 
   func make(_ request: TrainingAnalysisRequest, now: Date = Date()) throws -> InsightsSummary {
     try Task.checkCancellation()
@@ -42,12 +45,20 @@ actor TrainingAnalysisWorker {
   }
 
   func analytics(_ request: TrainingAnalysisRequest, now: Date = Date()) throws -> TrainingAnalyticsSnapshot {
+    try Task.checkCancellation()
+    if cachedAnalyticsRequest == request, let cachedAnalytics, let analyticsCalculatedAt,
+       now >= analyticsCalculatedAt, now.timeIntervalSince(analyticsCalculatedAt) < 30,
+       Calendar.current.isDate(now, inSameDayAs: analyticsCalculatedAt) {
+      return cachedAnalytics
+    }
     let analysis = try make(request, now: now).recoveryAnalysis
     let series = MetricAnalytics.series(days: request.days, workouts: request.workouts, analysis: analysis, now: now, annotations: request.annotations)
     let highlights = MetricAnalytics.highlights(series: series, workouts: request.workouts, analysis: analysis, now: now)
     try Task.checkCancellation()
-    return .init(analysis: analysis, readings: series, highlights: highlights,
+    let result = TrainingAnalyticsSnapshot(analysis: analysis, readings: series, highlights: highlights,
       readingsByDate: series.mapValues { Dictionary($0.map { ($0.date, $0.value) }, uniquingKeysWith: { _, latest in latest }) },
       scoresByDate: Dictionary(analysis.history.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest }))
+    cachedAnalyticsRequest = request; cachedAnalytics = result; analyticsCalculatedAt = now
+    return result
   }
 }

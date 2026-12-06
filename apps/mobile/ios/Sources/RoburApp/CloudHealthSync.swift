@@ -9,6 +9,8 @@ private struct HealthSyncConnection: Codable {
   let sourceDeviceId: String
   let userId: String
   var provider: String? = nil
+  // The same account identifier can exist on separate Robur deployments.
+  var cacheIdentity: String { origin.absoluteString + "#" + userId }
 }
 
 private enum HealthSyncKeychain {
@@ -92,6 +94,7 @@ final class CloudHealthSync: ObservableObject {
   private var lastUploadedHealthRevision: Date?
   private var lastAutomaticUpload: Date?
   @Published private(set) var accountHealth: CloudHealthDashboard?
+  @Published private(set) var accountHealthCachedAt: Date?
   @Published private(set) var managedAccounts = false
   @Published private(set) var accountProvider = "Google"
   @Published private(set) var accountID: String?
@@ -120,6 +123,12 @@ final class CloudHealthSync: ObservableObject {
       if let data = try HealthSyncKeychain.read() {
         let saved = try JSONDecoder().decode(HealthSyncConnection.self, from: data)
         connection = saved; accountProvider = saved.provider ?? "Google"; accountID = saved.userId; serverOrigin = saved.origin.absoluteString; connected = true
+        Task {
+          guard let cached = await AccountHealthCache.shared.read(owner: saved.cacheIdentity),
+            self.connection?.deviceToken == saved.deviceToken, accountHealth == nil else { return }
+          accountHealth = cached.dashboard; accountHealthCachedAt = cached.savedAt
+          accountStatus = "Saved account history loaded. Checking for updates when connected."
+        }
         // Reopening the app never silently resumes an upload.
         status = "Connected. Review consent and upload manually when ready."
       }
@@ -149,7 +158,7 @@ final class CloudHealthSync: ObservableObject {
       guard eventArchive.owner.isEmpty || eventArchive.owner == pairing.userId else { throw CloudHealthSyncError.accountMismatch }
       let saved = HealthSyncConnection(origin: origin, deviceToken: pairing.deviceToken, sourceDeviceId: sourceId, userId: pairing.userId)
       try HealthSyncKeychain.save(JSONEncoder().encode(saved))
-      connection = saved; connected = true; accountProvider = "Google"; accountID = saved.userId
+      replaceConnection(saved); connected = true; accountProvider = "Google"; accountID = saved.userId
       try await consent(detailed: detailed, reviews: reviews)
       status = "Connected and consent saved. Choose Upload to share approved history."
     } catch { self.error = error.localizedDescription }
@@ -189,7 +198,7 @@ final class CloudHealthSync: ObservableObject {
       guard eventArchive.owner.isEmpty || eventArchive.owner == result.userId else { throw CloudHealthSyncError.accountMismatch }
       let saved = HealthSyncConnection(origin: origin, deviceToken: result.deviceToken, sourceDeviceId: sourceId, userId: result.userId, provider: "Robur")
       try HealthSyncKeychain.save(JSONEncoder().encode(saved))
-      connection = saved; connected = true; accountID = saved.userId; accountProvider = "Robur"
+      replaceConnection(saved); connected = true; accountID = saved.userId; accountProvider = "Robur"
       if !wasConnected && shareHealth { try await consent(detailed: detailed, reviews: reviews) }
       status = "Your Robur account is connected. Training follows this account across devices."
     } catch { self.error = error.localizedDescription }
@@ -217,7 +226,7 @@ final class CloudHealthSync: ObservableObject {
       guard eventArchive.owner.isEmpty || eventArchive.owner == result.userId else { throw CloudHealthSyncError.accountMismatch }
       let saved = HealthSyncConnection(origin: origin, deviceToken: result.deviceToken, sourceDeviceId: sourceId, userId: result.userId, provider: "Apple")
       try HealthSyncKeychain.save(JSONEncoder().encode(saved))
-      connection = saved; connected = true; accountID = saved.userId; accountProvider = "Apple"
+      replaceConnection(saved); connected = true; accountID = saved.userId; accountProvider = "Apple"
       if !linking { try await consent(detailed: detailed, reviews: reviews) }
       status = linking ? "Apple ID linked to your existing Robur account." : "Signed in with Apple. Training sync is connected."
     } catch { self.error = error.localizedDescription }
@@ -240,6 +249,16 @@ final class CloudHealthSync: ObservableObject {
     enabled = true; detailedSamples = detailed; workoutReviews = reviews
   }
 
+  private func replaceConnection(_ saved: HealthSyncConnection) {
+    if connection?.cacheIdentity != saved.cacheIdentity {
+      if let previous = connection?.cacheIdentity { Task { await AccountHealthCache.shared.clear(owner: previous) } }
+      accountHealth = nil; accountHealthCachedAt = nil
+      lastUploadedHealthRevision = nil; lastUpload = nil; lastAutomaticUpload = nil
+      enabled = false; detailedSamples = false; workoutReviews = false
+    }
+    connection = saved
+  }
+
   func pause() async {
     let stopping = uploadTask
     stopping?.cancel(); enabled = false; error = nil
@@ -258,7 +277,9 @@ final class CloudHealthSync: ObservableObject {
     uploadTask?.cancel(); enabled = false
     do {
       try HealthSyncKeychain.remove()
+      if let owner = connection?.cacheIdentity { Task { await AccountHealthCache.shared.clear(owner: owner) } }
       connection = nil; connected = false; accountHealth = nil; accountID = nil; lastUpload = nil
+      accountHealthCachedAt = nil; lastUploadedHealthRevision = nil
       status = "Disconnected on this device. Cloud records remain until you delete them in the web dashboard."
       error = nil
     } catch { self.error = error.localizedDescription }
@@ -297,8 +318,8 @@ final class CloudHealthSync: ObservableObject {
   }
 
   func startAutomaticUpload(health: HealthKitClient, journal: WorkoutJournal) {
-    guard automaticHealthSync, health.lastUpdated != lastUploadedHealthRevision, enabled, !working, health.authorizationRequested, !health.isLoadingHistory,
-      health.historyError == nil, !health.healthUploadDays.isEmpty || !health.workouts.isEmpty,
+    guard automaticHealthSync, let revision = health.healthHistoryRevision, revision != lastUploadedHealthRevision, enabled, !working, health.authorizationRequested, !health.isLoadingHistory,
+      health.historyError == nil, !health.healthUploadDays.isEmpty || !health.healthUploadWorkouts.isEmpty,
       lastAutomaticUpload.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
     lastAutomaticUpload = Date()
     uploadTask = Task { await upload(health: health, journal: journal, fullHistory: false) }
@@ -320,7 +341,7 @@ final class CloudHealthSync: ObservableObject {
       guard let consent = server.consent, consent.enabled != false, consent.detailedSamples == detailedSamples,
         (consent.workoutReviews ?? false) == workoutReviews else { enabled = false; throw CloudHealthSyncError.consent }
       status = fullHistory ? "Reading all available approved Health history…" : "Syncing recent approved Health summaries…"
-      guard health.authorizationRequested else { throw CloudHealthSyncError.history }
+      guard health.authorizationRequested, !health.healthRecoveryRequired else { throw CloudHealthSyncError.history }
       if fullHistory { await health.loadHistory(range: .all) }
       try Task.checkCancellation()
       guard health.historyError == nil, !health.isLoadingHistory else { throw CloudHealthSyncError.history }
@@ -333,18 +354,19 @@ final class CloudHealthSync: ObservableObject {
         }
       }
       let defaults = UserDefaults.standard
-      let analysisRequest = TrainingAnalysisRequest(days: health.healthUploadDays, workouts: health.analyticsWorkouts.filter { $0.source != "Robur account" },
+      let capturedRevision = health.healthHistoryRevision
+      let analysisRequest = TrainingAnalysisRequest(days: health.healthUploadDays, workouts: health.healthUploadWorkouts,
         annotations: journal.annotations, maxHR: defaults.object(forKey: "RoburMaxHeartRate") as? Double ?? 190,
         stepsGoal: defaults.object(forKey: "RoburStepsGoal") as? Double ?? 8000,
         exerciseGoal: defaults.object(forKey: "RoburExerciseGoal") as? Double ?? 30,
         historyStart: health.analyticsHistoryStart,
         fitnessReference: health.fitnessReference)
       let cutoff = fullHistory ? Date.distantPast : Date().addingTimeInterval(-90 * 86_400)
-      let workouts = health.analyticsWorkouts.filter { $0.source != "Robur account" && $0.start >= cutoff }, readings = health.fitnessReadings.filter { $0.date >= cutoff }
+      let workouts = health.healthUploadWorkouts.filter { $0.start >= cutoff }, readings = HealthHistoryReadings.make(days: analysisRequest.days).filter { $0.date >= cutoff }
       let analysis = try await TrainingAnalysisWorker.shared.make(analysisRequest).recoveryAnalysis
       let records = try await HealthExportWorker.shared.make(days: analysisRequest.days.filter { $0.date >= cutoff }, workouts: workouts,
         readings: readings, annotations: analysisRequest.annotations, analysis: analysis,
-        includeReviews: workoutReviews, includeDetails: detailedSamples && fullHistory)
+        includeReviews: workoutReviews && fullHistory, includeDetails: detailedSamples && fullHistory)
       let batches = try HealthSyncBatch.split(records.filter { $0.observedAt >= cutoff }, sourceDeviceId: connection.sourceDeviceId)
       for (index, batch) in batches.enumerated() {
         try Task.checkCancellation()
@@ -354,7 +376,7 @@ final class CloudHealthSync: ObservableObject {
           encodedBody: HealthSyncBatch.encoder().encode(batch))
         uploadedRecords += batch.records.count
       }
-      lastUploadedHealthRevision = health.lastUpdated
+      lastUploadedHealthRevision = capturedRevision
       lastUpload = Date()
       status = "Uploaded \(uploadedRecords) records. Repeated uploads update existing records."
     } catch is CancellationError { status = "Upload cancelled. Completed batches remain saved; retrying will update them." }
@@ -410,6 +432,12 @@ final class CloudHealthSync: ObservableObject {
       guard self.connection?.deviceToken == connection.deviceToken else { return }
       let dashboard = try HealthSyncBatch.decoder().decode(CloudHealthDashboard.self, from: healthData)
       if accountHealth != dashboard { accountHealth = dashboard }
+      accountHealthCachedAt = nil
+      try? await AccountHealthCache.shared.save(owner: connection.cacheIdentity, dashboard: dashboard)
+      guard self.connection?.deviceToken == connection.deviceToken else {
+        await AccountHealthCache.shared.clear(owner: connection.cacheIdentity)
+        return
+      }
       captureAccountChanges(planner: planner, journal: journal)
       // Review uploads always respect the current account consent, including queued edits.
       let pending = eventArchive.pending.values.filter { $0.kind != "review" || workoutReviews }

@@ -77,7 +77,7 @@ struct AnalyticsExplorerView: View {
         if !healthKit.authorizationRequested { HistoryPermissionView() }
       }.frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)
     }.background(RoburStyle.background)
-      .navigationTitle("Overview").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("Progress").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         NavigationLink { HealthSettingsView() } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Goals, appearance and notifications")
         Button { healthKit.requestAuthorization() } label: { Image(systemName: "heart.text.square") }.accessibilityLabel("Manage Health access")

@@ -29,5 +29,7 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
+	<key>RoburOverviewKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)com.eojgroup.robur.overview</string>
 </dict>
 </plist>

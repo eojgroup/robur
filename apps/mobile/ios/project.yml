@@ -81,11 +81,15 @@ targets:
       - path: Sources/RoburWidgets
       - path: Sources/RoburShared/WorkoutHistory.swift
       - path: Sources/RoburShared/WorkoutQuickReview.swift
+      - path: Sources/RoburShared/WorkoutRecordingModels.swift
       - path: Sources/RoburShared/TrainingBalance.swift
       - path: Sources/RoburShared/TrainingInsights.swift
       - path: Sources/RoburShared/RecoveryInsights.swift
       - path: Sources/RoburShared/HealthInsights.swift
       - path: Sources/RoburShared/WidgetHealthSummary.swift
+      - path: Sources/RoburShared/MuscleAnatomy.swift
+      - path: Sources/RoburShared/MuscleBodyMap.swift
+      - path: Sources/RoburShared/WidgetOverviewStore.swift
       - path: Resources/PrivacyInfo.xcprivacy
       - path: Resources/metric-colors.json
       - path: Sources/RoburShared/MetricColors.swift
@@ -106,6 +110,7 @@ targets:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
       - sdk: HealthKit.framework
+      - sdk: Security.framework
   Robur Watch Widgets:
     type: app-extension
     platform: watchOS
@@ -116,11 +121,15 @@ targets:
       - path: Sources/RoburWatchWidgets
       - path: Sources/RoburShared/WorkoutHistory.swift
       - path: Sources/RoburShared/WorkoutQuickReview.swift
+      - path: Sources/RoburShared/WorkoutRecordingModels.swift
       - path: Sources/RoburShared/TrainingBalance.swift
       - path: Sources/RoburShared/TrainingInsights.swift
       - path: Sources/RoburShared/RecoveryInsights.swift
       - path: Sources/RoburShared/HealthInsights.swift
       - path: Sources/RoburShared/WidgetHealthSummary.swift
+      - path: Sources/RoburShared/MuscleAnatomy.swift
+      - path: Sources/RoburShared/MuscleBodyMap.swift
+      - path: Sources/RoburShared/WidgetOverviewStore.swift
       - path: Resources/PrivacyInfo.xcprivacy
       - path: Resources/metric-colors.json
       - path: Sources/RoburShared/MetricColors.swift
@@ -140,6 +149,7 @@ targets:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
       - sdk: HealthKit.framework
+      - sdk: Security.framework
   RoburTests:
     type: bundle.unit-test
     platform: iOS

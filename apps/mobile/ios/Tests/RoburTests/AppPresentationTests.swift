@@ -82,6 +82,7 @@ final class AppPresentationTests: XCTestCase {
     await planner.loadCalendarEvents(in: Calendar.current.dateInterval(of: .weekOfYear, for: now)!)
     let screens: [(String, AnyView)] = [
       ("workouts", AnyView(NavigationStack { WorkoutHistoryView() })),
+      ("today", AnyView(TodayOverviewView())),
       ("overview", AnyView(AnalyticsExplorerView())),
       ("timeline", AnyView(FitnessHistoryView())),
       ("insights", AnyView(ScrollView { HealthOverviewView().frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity) }
@@ -112,7 +113,7 @@ final class AppPresentationTests: XCTestCase {
         window.makeKeyAndVisible()
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
-        try await Task.sleep(nanoseconds: name == "overview" ? 1_500_000_000 : 600_000_000)
+        try await Task.sleep(nanoseconds: (name == "overview" || name == "today") ? 1_500_000_000 : 600_000_000)
         var rendered = false
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
           rendered = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)

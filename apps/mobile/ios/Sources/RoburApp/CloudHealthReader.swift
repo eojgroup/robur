@@ -1,8 +1,42 @@
 import Foundation
+import CryptoKit
 
-struct CloudHealthDashboard: Decodable, Equatable {
+// The dashboard is immutable and its record tree consists entirely of value types.
+struct CloudHealthDashboard: Codable, Equatable, @unchecked Sendable {
   let records: [HealthSyncRecord]
   let lastSyncedAt: String?
+}
+
+struct AccountHealthSnapshot: Codable, Sendable {
+  let savedAt: Date
+  let owner: String
+  let dashboard: CloudHealthDashboard
+}
+
+/// Account data stays separate from the device's local HealthKit cache and never
+/// loads without the matching authenticated account identifier from Keychain.
+actor AccountHealthCache {
+  static let shared = AccountHealthCache()
+  private let directory: URL
+  init(directory: URL = URL.cachesDirectory.appending(path: "Robur/Accounts")) { self.directory = directory }
+  private func url(owner: String) -> URL {
+    let hash = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+    return directory.appendingPathComponent(hash + ".json")
+  }
+  func read(owner: String, now: Date = Date()) -> AccountHealthSnapshot? {
+    let file = url(owner: owner)
+    guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 20_000_000,
+      let data = try? Data(contentsOf: file), let snapshot = try? JSONDecoder().decode(AccountHealthSnapshot.self, from: data),
+      snapshot.owner == owner, snapshot.savedAt <= now, now.timeIntervalSince(snapshot.savedAt) < 7 * 86400 else { clear(owner: owner); return nil }
+    return snapshot
+  }
+  func save(owner: String, dashboard: CloudHealthDashboard, now: Date = Date()) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let data = try JSONEncoder().encode(AccountHealthSnapshot(savedAt: now, owner: owner, dashboard: dashboard))
+    guard data.count < 20_000_000 else { return }
+    try data.write(to: url(owner: owner), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+  func clear(owner: String) { try? FileManager.default.removeItem(at: url(owner: owner)) }
 }
 extension HealthKitClient {
   /// Local HealthKit records win; cloud fills missing records on a second device.

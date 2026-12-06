@@ -22,7 +22,10 @@ final class HealthKitClient: ObservableObject {
     let start = historyRange.startDate() ?? .distantPast
     return analyticsWorkouts.filter { $0.start >= start }
   }
-  var healthUploadDays: [DailyHealthMetrics] { localDailyMetrics }
+  // Export only values from successful live queries, never stale fallback fields.
+  var healthUploadDays: [DailyHealthMetrics] { localUploadDays }
+  var healthUploadWorkouts: [WorkoutRecord] { localAnalyticsWorkouts }
+  @Published private(set) var healthHistoryRevision: Date?
   private func rebuildAccountWorkouts() {
     var records = Dictionary(accountWorkouts.map { ($0.id, $0) }, uniquingKeysWith: { _, value in value })
     for record in localAnalyticsWorkouts { records[record.id] = record }
@@ -44,6 +47,7 @@ final class HealthKitClient: ObservableObject {
   private var effortCandidates: [String: [WorkoutEffortCandidate]] = [:]
   @Published private(set) var fitnessReadings: [FitnessReading] = []
   private var localDailyMetrics: [DailyHealthMetrics] = [] { didSet { rebuildAccountDays() } }
+  private var localUploadDays: [DailyHealthMetrics] = []
   @Published private(set) var profile = HealthProfile()
   @Published private(set) var fitnessReference = FitnessReference(value: nil, establishedAt: .distantFuture)
   @Published private(set) var workoutDetailsLoading: Set<String> = []
@@ -56,8 +60,9 @@ final class HealthKitClient: ObservableObject {
   private var historyRequest = UUID()
   private let historyImports = HistoryImportController()
   private var completedFreshHistory = false
+  private var historyFreshness = HealthHistoryFreshness()
   @Published private(set) var cachedHistoryDate: Date?
-  func clearSavedHealthHistory() async { await HealthHistoryCache.shared.clear(); cachedHistoryDate = nil }
+  func clearSavedHealthHistory() async { await HealthHistoryCache.shared.clear(); cachedHistoryDate = nil; historyFreshness = HealthHistoryFreshness() }
   #endif
 
   private static let authorizationRequestKey = "RoburHealthKitAuthorizationRequested"
@@ -83,8 +88,10 @@ final class HealthKitClient: ObservableObject {
         guard let cached = await HealthHistoryCache.shared.read(), !completedFreshHistory, localDailyMetrics.isEmpty else { return }
         localDailyMetrics = cached.days; localAnalyticsWorkouts = cached.workouts
         workouts = cached.workouts.filter { $0.start >= (historyRange.startDate() ?? .distantPast) }
+        fitnessReadings = HealthHistoryReadings.make(days: cached.days).filter { $0.date >= Calendar.current.startOfDay(for: historyRange.startDate() ?? .distantPast) }
         fitnessReference = cached.reference; cachedHistoryDate = cached.savedAt
         analyticsHistoryStart = cached.workouts.map(\.start).min()
+        hasHealthData = !cached.days.isEmpty || !cached.workouts.isEmpty
       }
     }
     #endif
@@ -509,6 +516,13 @@ extension HealthKitClient {
 
   func loadHistory(range: HistoryRange) async {
     guard authorizationRequested, HKHealthStore.isHealthDataAvailable(), !healthRecoveryRequired else { return }
+    if historyFreshness.canReuse(range: range, now: Date()) {
+      historyRange = range
+      let firstDay = Calendar.current.startOfDay(for: range.startDate() ?? .distantPast)
+      workouts = localAnalyticsWorkouts.filter { $0.start >= firstDay }
+      fitnessReadings = HealthHistoryReadings.make(days: localDailyMetrics).filter { $0.date >= firstDay }
+      return
+    }
     await historyImports.run(range: range) { selectedRange in
       await self.performHistoryImport(range: selectedRange)
     }
@@ -546,10 +560,17 @@ extension HealthKitClient {
       async let userProfile = readProfile(now: now)
 
       importStage("daily history")
-      let history = await healthHistory
+      let history = try await healthHistory
       guard historyRequest == request else { return }
-      localDailyMetrics = history.days.filter { $0.date <= now }
-      fitnessReadings = history.readings.filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) && $0.date <= now }
+      localUploadDays = history.days.filter { $0.date <= now }
+      let days = HealthHistoryReadings.retainingUnavailableMetrics(in: history.days, previous: localDailyMetrics,
+        unavailable: history.unavailable, start: healthStart, end: now).filter { $0.date <= now }
+      localDailyMetrics = days
+      // Mark the live query as authoritative before any later cache read can finish.
+      completedFreshHistory = true
+      cachedHistoryDate = nil
+      healthHistoryRevision = Date()
+      fitnessReadings = HealthHistoryReadings.make(days: days).filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) }
       importStage("workout summaries")
       let samples = try await workoutSamples
       let profileResult = await userProfile
@@ -558,7 +579,8 @@ extension HealthKitClient {
       var seenWorkoutIDs: Set<UUID> = []
       let imported = samples.compactMap { $0 as? HKWorkout }.filter { seenWorkoutIDs.insert($0.uuid).inserted }
       guard historyRequest == request else { return }
-      rawWorkouts = Dictionary(imported.map { ($0.uuid.uuidString, $0) }, uniquingKeysWith: { _, latest in latest })
+      // Keep heavy HealthKit objects only for workouts available for on-demand detail.
+      rawWorkouts = Dictionary(imported.filter { $0.startDate >= visibleStart }.map { ($0.uuid.uuidString, $0) }, uniquingKeysWith: { _, latest in latest })
       loadedWorkoutDetails = []
       analyticsHistoryStart = workoutStart
       fitnessReference = reference
@@ -579,15 +601,13 @@ extension HealthKitClient {
       }
       workouts = localAnalyticsWorkouts.filter { $0.start >= visibleStart }
       updateEffortStatus()
-      fitnessReadings = history.readings.filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) && $0.date <= now }
-      localDailyMetrics = history.days.filter { $0.date <= now }
+      fitnessReadings = HealthHistoryReadings.make(days: days).filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) }
+      localDailyMetrics = days
       profile = profileResult
       completedFreshHistory = true
       cachedHistoryDate = nil
-      let summaries = localAnalyticsWorkouts.prefix(20000).map { record in
-        var summary = record; summary.heartRateSamples = []; summary.splits = []; return summary
-      }
-      try? await HealthHistoryCache.shared.save(.init(savedAt: now, days: Array(localDailyMetrics.suffix(20000)), workouts: summaries, reference: reference))
+      healthHistoryRevision = Date()
+      await saveHistorySummaries(now: now)
       WidgetCenter.shared.reloadAllTimelines()
       // Optional effort must not block publication or persistence of the basic history.
       importStage("workout effort")
@@ -604,12 +624,24 @@ extension HealthKitClient {
         workouts = localAnalyticsWorkouts.filter { $0.start >= visibleStart }
       }
       updateEffortStatus()
+      if history.unavailable.isEmpty {
+        historyFreshness = HealthHistoryFreshness(loadedAt: Date(), start: healthStart, includesAll: range == .all)
+      } else { historyFreshness = HealthHistoryFreshness() }
+      healthHistoryRevision = Date()
+      await saveHistorySummaries(now: Date())
     } catch is CancellationError {
       // Cancellation is control flow, never a Health permission or data error.
     } catch {
       guard historyRequest == request else { return }
       historyError = "Unable to load history: \(error.localizedDescription). Pull to refresh to retry."
     }
+  }
+
+  private func saveHistorySummaries(now: Date) async {
+    let summaries = localAnalyticsWorkouts.prefix(20000).map { record in
+      var summary = record; summary.heartRateSamples = []; summary.splits = []; return summary
+    }
+    try? await HealthHistoryCache.shared.save(.init(savedAt: now, days: Array(localDailyMetrics.suffix(20000)), workouts: summaries, reference: fitnessReference))
   }
 
   /// Bound all-history statistics to real approved records, rather than enumerating
@@ -788,8 +820,12 @@ extension HealthKitClient {
 
   func loadWorkoutDetails(id: String) async {
     guard !workoutDetailsLoading.contains(id), let workout = rawWorkouts[id] else { return }
+    let previousSummary = localAnalyticsWorkouts.first { $0.id == id }
     workoutDetailsLoading.insert(id)
-    defer { workoutDetailsLoading.remove(id) }
+    defer {
+      workoutDetailsLoading.remove(id)
+      if previousSummary != localAnalyticsWorkouts.first(where: { $0.id == id }) { healthHistoryRevision = Date() }
+    }
     workoutDetailsError = nil
     await refreshRelatedEffort(for: workout)
     guard !loadedWorkoutDetails.contains(id) else { return }
@@ -867,7 +903,7 @@ extension HealthKitClient {
     let cumulative: Bool
   }
 
-  private func readDailyHealth(from start: Date, to end: Date) async -> (days: [DailyHealthMetrics], readings: [FitnessReading]) {
+  private func readDailyHealth(from start: Date, to end: Date) async throws -> (days: [DailyHealthMetrics], unavailable: Set<FitnessMetric>) {
     let specs: [DailyQuantitySpec] = [
       DailyQuantitySpec(metric: .steps, identifier: .stepCount, unit: .count(), cumulative: true),
       DailyQuantitySpec(metric: .exercise, identifier: .appleExerciseTime, unit: .minute(), cumulative: true),
@@ -884,18 +920,28 @@ extension HealthKitClient {
       DailyQuantitySpec(metric: .oxygenSaturation, identifier: .oxygenSaturation, unit: .percent(), cumulative: false)
     ]
     var values: [FitnessMetric: [Date: Double]] = [:]
-    // Ask HealthKit for consolidated cumulative statistics; never manually sum per-source totals.
-    await withTaskGroup(of: (FitnessMetric, [Date: Double]).self) { group in
-      for spec in specs {
-        group.addTask { [self] in
-          let daily = (try? await dailyQuantities(spec: spec, start: start, end: end)) ?? [:]
-          return (spec.metric, daily)
-        }
+    // Keep simultaneous collections bounded, especially for decades of history.
+    var successfulQueries = 0
+    var unavailable: Set<FitnessMetric> = []
+    await withTaskGroup(of: (FitnessMetric, [Date: Double], Bool).self) { group in
+      var iterator = specs.makeIterator()
+      let query: @Sendable (DailyQuantitySpec) async -> (FitnessMetric, [Date: Double], Bool) = { [self] spec in
+        do { return (spec.metric, try await dailyQuantities(spec: spec, start: start, end: end), true) }
+        catch { return (spec.metric, [:], false) }
       }
-      for await (metric, daily) in group { values[metric] = daily }
+      for _ in 0..<3 { if let spec = iterator.next() { group.addTask { await query(spec) } } }
+      for await (metric, daily, succeeded) in group {
+        values[metric] = daily
+        if succeeded { successfulQueries += 1 }
+        else { unavailable.insert(metric) }
+        if let spec = iterator.next() { group.addTask { await query(spec) } }
+      }
     }
-    values[.sleep] = (try? await dailySleep(from: start, to: end)) ?? [:]
-    let calendar = Calendar.current
+    do { values[.sleep] = try await dailySleep(from: start, to: end); successfulQueries += 1 }
+    catch { values[.sleep] = [:]; unavailable.insert(.sleep) }
+    guard successfulQueries > 0 else {
+      throw NSError(domain: "Robur.Health", code: 3, userInfo: [NSLocalizedDescriptionKey: "Health is temporarily unavailable. Saved history has been retained; unlock your device and retry."])
+    }
     let dates = Set(values.values.flatMap { $0.keys }).sorted()
     let days = dates.map { date in
       DailyHealthMetrics(date: date, sleepMinutes: values[.sleep]?[date], steps: values[.steps]?[date],
@@ -905,12 +951,7 @@ extension HealthKitClient {
         respiratoryRate: values[.respiratoryRate]?[date], oxygenSaturation: values[.oxygenSaturation]?[date],
         bodyFatPercent: values[.bodyFat]?[date], bmi: values[.bmi]?[date], heightCm: values[.height]?[date])
     }
-    let readings = values.flatMap { metric, daily in
-      daily.map { date, value in
-        FitnessReading(id: "\(metric.rawValue)-\(calendar.startOfDay(for: date).timeIntervalSince1970)", date: date, value: value, metric: metric)
-      }
-    }.sorted { $0.date < $1.date }
-    return (days, readings)
+    return (days, unavailable)
   }
 
   private func dailyQuantities(spec: DailyQuantitySpec, start: Date, end: Date) async throws -> [Date: Double] {

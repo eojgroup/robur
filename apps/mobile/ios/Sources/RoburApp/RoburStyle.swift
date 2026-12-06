@@ -1,9 +1,11 @@
 import SwiftUI
+import WidgetKit
 
 // Semantic surfaces follow light/dark mode; colour never carries meaning alone.
 enum RoburStyle {
   static let navy = Color(red: 0.055, green: 0.10, blue: 0.18)
   static let beige = Color(red: 0.95, green: 0.91, blue: 0.83)
+  static let green = adaptive(light: UIColor(red: 0.12, green: 0.32, blue: 0.25, alpha: 1), dark: UIColor(red: 0.42, green: 0.69, blue: 0.54, alpha: 1))
   static let orange = adaptive(light: UIColor(red: 0.68, green: 0.29, blue: 0.10, alpha: 1), dark: UIColor(red: 1, green: 0.65, blue: 0.35, alpha: 1))
   // Compatibility names keep existing screens on the same shared palette.
   static let teal = orange
@@ -25,7 +27,7 @@ struct AdaptiveCardLayout: Layout {
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = max(0, proposal.width ?? 360)
-    let columns = Self.columnCount(for: width)
+    let columns = min(max(1, subviews.count), Self.columnCount(for: width))
     let columnWidth = max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
     var height: CGFloat = 0
     for first in stride(from: 0, to: subviews.count, by: columns) {
@@ -38,7 +40,7 @@ struct AdaptiveCardLayout: Layout {
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    let columns = Self.columnCount(for: bounds.width)
+    let columns = min(max(1, subviews.count), Self.columnCount(for: bounds.width))
     let columnWidth = max(0, (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
     var y = bounds.minY
     for first in stride(from: 0, to: subviews.count, by: columns) {
@@ -58,7 +60,7 @@ extension View {
   func roburCard() -> some View {
     self.padding(20).frame(maxWidth: .infinity, alignment: .leading)
       .background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 24))
-      .overlay { RoundedRectangle(cornerRadius: 24).stroke(RoburStyle.ink.opacity(0.06), lineWidth: 1) }
+      .overlay { RoundedRectangle(cornerRadius: 24).stroke(RoburStyle.orange.opacity(0.18), lineWidth: 1) }
   }
 }
 
@@ -72,12 +74,21 @@ struct RoburRootView: View {
   @StateObject private var cloud = CloudHealthSync.shared
   @StateObject private var planner = TrainingPlannerStore.shared
   @State private var selectedTab = 0
-  @State private var notificationTask: Task<Void, Never>?
+  @AppStorage("RoburMaxHeartRate") private var maxHR = 190.0
+  @AppStorage("RoburStepsGoal") private var stepsGoal = 8000.0
+  @AppStorage("RoburExerciseGoal") private var exerciseGoal = 30.0
+  private var overviewRequest: TrainingAnalysisRequest {
+    TrainingAnalysisRequest(days: healthKit.dailyMetrics, workouts: healthKit.analyticsWorkouts,
+      annotations: journal.annotations, maxHR: maxHR,
+      stepsGoal: stepsGoal, exerciseGoal: exerciseGoal,
+      historyStart: healthKit.analyticsHistoryStart, fitnessReference: healthKit.fitnessReference)
+  }
   var body: some View {
     TabView(selection: $selectedTab) {
-      AnalyticsExplorerView().tabItem { Label("Overview", systemImage: "chart.xyaxis.line") }.tag(0)
-      NavigationStack { HealthSyncSettingsView() }.tabItem { Label("Account", systemImage: "person.crop.circle") }.tag(2)
-      TrainingPlannerView().tabItem { Label("Training", systemImage: "calendar") }.tag(1)
+      TodayOverviewView().tabItem { Label("Today", systemImage: "waveform.path.ecg") }.tag(0)
+      AnalyticsExplorerView().tabItem { Label("Progress", systemImage: "chart.xyaxis.line") }.tag(1)
+      TrainingPlannerView().tabItem { Label("Train", systemImage: "calendar") }.tag(2)
+      NavigationStack { HealthSyncSettingsView() }.tabItem { Label("Account", systemImage: "person.crop.circle") }.tag(3)
     }
     .tint(RoburStyle.orange)
     .foregroundStyle(RoburStyle.ink)
@@ -85,6 +96,7 @@ struct RoburRootView: View {
     .sheet(isPresented: $recorder.presentationRequested) { WorkoutCaptureView() }
     .modifier(WorkoutReviewPrompts())
     .task {
+      healthKit.mergeAccountHealth(cloud.accountHealth?.records ?? [])
       await cloud.refreshAccountConfiguration()
       LegacyLocationCleanup.run()
       WorkoutReviewSync.shared.activate()
@@ -101,30 +113,39 @@ struct RoburRootView: View {
     }
     .onChange(of: cloud.accountHealth) { _, dashboard in
       healthKit.mergeAccountHealth(dashboard?.records ?? [])
+      if dashboard == nil { Task { await WidgetOverviewStore.shared.clear(); WidgetCenter.shared.reloadAllTimelines() } }
     }
     .onChange(of: cloud.connected) { _, connected in
       if connected { Task { await cloud.syncAccount(planner: planner, journal: journal) } }
+      else { Task { await WidgetOverviewStore.shared.clear(); WidgetCenter.shared.reloadAllTimelines() } }
+    }
+    .onChange(of: cloud.accountID) { _, _ in
+      Task { await WidgetOverviewStore.shared.clear(); WidgetCenter.shared.reloadAllTimelines() }
     }
     .onChange(of: planner.entries) { _, _ in cloud.captureAccountChanges(planner: planner, journal: journal) }
     .onChange(of: journal.annotations) { _, _ in cloud.captureAccountChanges(planner: planner, journal: journal) }
     .onChange(of: reviews.reviews) { _, _ in journal.synchronizeReviews() }
-    .onChange(of: healthKit.dailyMetrics) { _, days in
-      let defaults = UserDefaults.standard
-      let request = TrainingAnalysisRequest(days: days, workouts: healthKit.analyticsWorkouts,
-        annotations: journal.annotations, maxHR: defaults.object(forKey: "RoburMaxHeartRate") as? Double ?? 190,
-        stepsGoal: defaults.object(forKey: "RoburStepsGoal") as? Double ?? 8000,
-        exerciseGoal: defaults.object(forKey: "RoburExerciseGoal") as? Double ?? 30,
-        historyStart: healthKit.analyticsHistoryStart, fitnessReference: healthKit.fitnessReference)
-      notificationTask?.cancel()
-      notificationTask = Task {
-        guard let summary = try? await TrainingAnalysisWorker.shared.make(request), !Task.isCancelled else { return }
-        await HealthNotificationManager.shared.evaluate(summary: summary, days: days, stepsGoal: request.stepsGoal)
-      }
+    .onChange(of: healthKit.healthHistoryRevision) { _, _ in
+      cloud.startAutomaticUpload(health: healthKit, journal: journal)
+    }
+    .onChange(of: healthKit.isLoadingHistory) { _, loading in
+      if !loading { cloud.startAutomaticUpload(health: healthKit, journal: journal) }
+    }
+    .task(id: overviewRequest) {
+      let request = overviewRequest
+      guard let summary = try? await TrainingAnalysisWorker.shared.make(request), !Task.isCancelled else { return }
+      // An empty launch state must not erase the last useful widget projection.
+      guard !request.days.isEmpty || !request.workouts.isEmpty else { return }
+      let projection = WidgetHealthSummary.make(days: request.days, workouts: request.workouts,
+        annotations: request.annotations, analysis: summary.recoveryAnalysis)
+      if await WidgetOverviewStore.shared.save(projection) { WidgetCenter.shared.reloadAllTimelines() }
+      await HealthNotificationManager.shared.evaluate(summary: summary, days: request.days, stepsGoal: request.stepsGoal)
     }
     .onOpenURL { url in
-      if url.host == "today" || url.host == "progress" { selectedTab = 0 }
-      else if url.host == "workouts" { selectedTab = 1 }
-      else if TrainingPlannerStore.shared.open(url: url) { selectedTab = 1 }
+      if url.host == "today" { selectedTab = 0 }
+      else if url.host == "progress" { selectedTab = 1 }
+      else if url.host == "workouts" || url.host == "train" || url.host == "muscles" || (url.host == "plan" && url.path.isEmpty) { selectedTab = 2 }
+      else if TrainingPlannerStore.shared.open(url: url) { selectedTab = 2 }
     }
     .onChange(of: scenePhase) { _, phase in
       WorkoutMotionSuggestions.shared.setForeground(phase == .active)

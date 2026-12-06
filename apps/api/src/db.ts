@@ -139,7 +139,14 @@ export class InMemoryFitnessStore implements FitnessStore {
     const data = this.data.get(owner) ?? new Map<string, { record: HealthRecord; capturedAt: string }>();
     for (const record of batch.records) {
       const key = `${record.kind}:${record.id}`, prior = data.get(key);
-      if (!prior || prior.capturedAt <= batch.capturedAt) data.set(key, { record: structuredClone(record), capturedAt: batch.capturedAt });
+      if (!prior || prior.capturedAt <= batch.capturedAt) {
+        // A second device may only share some Health categories. Missing/null
+        // daily fields mean unavailable here; explicit record deletion erases data.
+        const summary = record.kind === "daily" && prior ? { ...record, data: {
+          ...prior.record.data, ...Object.fromEntries(Object.entries(record.data).filter(([, value]) => value !== null))
+        } } : record;
+        data.set(key, { record: structuredClone(summary), capturedAt: batch.capturedAt });
+      }
     }
     for (const deleted of batch.deleted ?? []) {
       const key = `${deleted.kind}:${deleted.id}`, prior = data.get(key);
@@ -318,7 +325,10 @@ export class PostgresFitnessStore implements FitnessStore {
       for (const record of batch.records) {
         await client.query(`insert into health_record(owner_id,record_kind,record_id,observed_at,source_device_id,captured_at,payload)
           values($1,$2,$3,$4,$5,$6,$7) on conflict(owner_id,record_kind,record_id) do update set
-          observed_at=excluded.observed_at,source_device_id=excluded.source_device_id,captured_at=excluded.captured_at,payload=excluded.payload,updated_at=now()
+          observed_at=excluded.observed_at,source_device_id=excluded.source_device_id,captured_at=excluded.captured_at,
+          payload=case when excluded.record_kind='daily' then health_record.payload ||
+            coalesce((select jsonb_object_agg(key,value) from jsonb_each(excluded.payload) where value <> 'null'::jsonb),'{}'::jsonb)
+            else excluded.payload end,updated_at=now()
           where excluded.captured_at >= health_record.captured_at`,
         [owner, record.kind, record.id, record.observedAt, batch.sourceDeviceId, batch.capturedAt, record.data]);
       }

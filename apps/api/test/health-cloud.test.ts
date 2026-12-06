@@ -4,6 +4,7 @@ import { createServer } from "../src/server";
 import { InMemoryFitnessStore } from "../src/db";
 import { HttpError } from "../src/health-cloud";
 import { tokenHash } from "../src/auth";
+import type { HealthSyncBatch } from "@robur/core";
 
 const servers: Server[] = [];
 afterEach(async () => { await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())))); });
@@ -24,11 +25,11 @@ async function fixture() {
       headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(data ? { "Content-Type": "application/json" } : {}) },
       body: data ? JSON.stringify(data) : undefined });
   }
-  async function pair() {
-    const creation = await request("/api/pairings", "web-a", "POST");
+  async function pair(sourceDeviceId = "device-a", owner = "web-a") {
+    const creation = await request("/api/pairings", owner, "POST");
     expect(creation.status).toBe(201);
     const { code } = await creation.json() as { code: string };
-    const redemption = await request("/api/pairings/redeem", undefined, "POST", { code, sourceDeviceId: "device-a", deviceName: "Test device" });
+    const redemption = await request("/api/pairings/redeem", undefined, "POST", { code, sourceDeviceId, deviceName: "Test device" });
     expect(redemption.status).toBe(201);
     return { code, ...await redemption.json() as { deviceToken: string } };
   }
@@ -36,7 +37,7 @@ async function fixture() {
 }
 
 const consent = { version: "health-sync-v1", detailedSamples: false, workoutReviews: false };
-const batch = () => ({ schemaVersion: 1, sourceDeviceId: "device-a", capturedAt: new Date().toISOString(),
+const batch = (): HealthSyncBatch => ({ schemaVersion: 1, sourceDeviceId: "device-a", capturedAt: new Date().toISOString(),
   records: [{ kind: "daily", id: "today", observedAt: new Date().toISOString(), data: { steps: 9000 } }] });
 
 describe("private Health sync boundary", () => {
@@ -85,6 +86,29 @@ describe("private Health sync boundary", () => {
     expect((await request("/api/health/device", deviceToken, "DELETE")).status).toBe(204);
     expect((await request("/api/health/status", deviceToken)).status).toBe(401);
     expect((await (await request("/api/health/dashboard?days=all", "web-a")).json()).counts.daily).toBe(1);
+  });
+
+  it("merges partial daily Health summaries from another device without erasing known categories", async () => {
+    const { request, pair } = await fixture();
+    const phone = await pair(), tablet = await pair("device-b");
+    await request("/api/health/consent", phone.deviceToken, "POST", consent);
+    const initial = batch(); initial.capturedAt = new Date(Date.now() - 3000).toISOString();
+    initial.records[0].data = { steps: 9000, sleepMinutes: 480, hrv: 42 };
+    expect((await request("/api/health/sync", phone.deviceToken, "POST", initial)).status).toBe(202);
+    const partial: HealthSyncBatch = { ...initial, sourceDeviceId: "device-b", capturedAt: new Date(Date.now() - 1000).toISOString(),
+      records: [{ ...initial.records[0], data: { steps: 0, sleepMinutes: null, exerciseMinutes: 30 } }] };
+    expect((await request("/api/health/sync", tablet.deviceToken, "POST", partial)).status).toBe(202);
+    const owner = await (await request("/api/health/dashboard?days=all", "web-a")).json();
+    expect(owner.records[0].data).toEqual({ steps: 0, sleepMinutes: 480, hrv: 42, exerciseMinutes: 30 });
+    // A delayed old snapshot cannot replace newer values or add stale fields.
+    const stale: HealthSyncBatch = { ...initial, records: [{ ...initial.records[0], data: { steps: 1, weightKg: 99 } }] };
+    await request("/api/health/sync", phone.deviceToken, "POST", stale);
+    expect((await (await request("/api/health/dashboard?days=all", "web-a")).json()).records[0].data).toEqual(owner.records[0].data);
+    expect((await (await request("/api/health/dashboard?days=all", "web-b")).json()).records).toEqual([]);
+    // Missing fields are retained, while explicit deletion still removes the full record.
+    const deletion: HealthSyncBatch = { ...partial, capturedAt: new Date().toISOString(), records: [], deleted: [{ kind: "daily", id: initial.records[0].id }] };
+    expect((await request("/api/health/sync", tablet.deviceToken, "POST", deletion)).status).toBe(202);
+    expect((await (await request("/api/health/dashboard?days=all", "web-a")).json()).records).toEqual([]);
   });
 
   it("pauses consent and deletes saved data plus all connected devices", async () => {

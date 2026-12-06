@@ -33,5 +33,11 @@ final class TrainingAnalysisWorkerTests: XCTestCase {
     let analytics = try await worker.analytics(request, now: today.addingTimeInterval(5))
     XCTAssertEqual(analytics.analysis, nextDay.recoveryAnalysis)
     XCTAssertEqual(analytics.readings[.sleep]?.count, 800)
+    let repeated = try await worker.analytics(request, now: today.addingTimeInterval(10))
+    XCTAssertEqual(repeated.analysis, analytics.analysis)
+    let updatedRequest = TrainingAnalysisRequest(days: days + [DailyHealthMetrics(date: today, steps: 12345)], workouts: [], annotations: [:], maxHR: 190)
+    let updated = try await worker.analytics(updatedRequest, now: today.addingTimeInterval(15))
+    XCTAssertEqual(updated.readings[.steps]?.first { $0.date == today }?.value, 12345)
+    XCTAssertNil(analytics.readings[.steps]?.first { $0.date == today })
   }
 }
