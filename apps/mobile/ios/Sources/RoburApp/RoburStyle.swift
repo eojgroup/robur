@@ -83,7 +83,7 @@ struct RoburRootView: View {
       stepsGoal: stepsGoal, exerciseGoal: exerciseGoal,
       historyStart: healthKit.analyticsHistoryStart, fitnessReference: healthKit.fitnessReference)
   }
-  var body: some View {
+  private var tabs: some View {
     TabView(selection: $selectedTab) {
       TodayOverviewView().tabItem { Label("Today", systemImage: "waveform.path.ecg") }.tag(0)
       AnalyticsExplorerView().tabItem { Label("Progress", systemImage: "chart.xyaxis.line") }.tag(1)
@@ -95,7 +95,9 @@ struct RoburRootView: View {
     .preferredColorScheme(appearance == "dark" ? .dark : (appearance == "light" ? .light : nil))
     .sheet(isPresented: $recorder.presentationRequested) { WorkoutCaptureView() }
     .modifier(WorkoutReviewPrompts())
-    .task {
+  }
+  private var accountTasks: some View {
+    tabs.task {
       healthKit.mergeAccountHealth(cloud.accountHealth?.records ?? [])
       await cloud.refreshAccountConfiguration()
       LegacyLocationCleanup.run()
@@ -111,7 +113,9 @@ struct RoburRootView: View {
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
       }
     }
-    .onChange(of: cloud.accountHealth) { _, dashboard in
+  }
+  private var accountObservers: some View {
+    accountTasks.onChange(of: cloud.accountHealth) { _, dashboard in
       healthKit.mergeAccountHealth(dashboard?.records ?? [])
       if dashboard == nil { Task { await WidgetOverviewStore.shared.clear(); WidgetCenter.shared.reloadAllTimelines() } }
     }
@@ -125,22 +129,28 @@ struct RoburRootView: View {
     .onChange(of: planner.entries) { _, _ in cloud.captureAccountChanges(planner: planner, journal: journal) }
     .onChange(of: journal.annotations) { _, _ in cloud.captureAccountChanges(planner: planner, journal: journal) }
     .onChange(of: reviews.reviews) { _, _ in journal.synchronizeReviews() }
-    .onChange(of: healthKit.healthHistoryRevision) { _, _ in
+  }
+  private var healthObservers: some View {
+    accountObservers.onChange(of: healthKit.healthHistoryRevision) { _, _ in
       cloud.startAutomaticUpload(health: healthKit, journal: journal)
     }
     .onChange(of: healthKit.isLoadingHistory) { _, loading in
       if !loading { cloud.startAutomaticUpload(health: healthKit, journal: journal) }
     }
-    .task(id: overviewRequest) {
-      let request = overviewRequest
-      guard let summary = try? await TrainingAnalysisWorker.shared.make(request), !Task.isCancelled else { return }
-      // An empty launch state must not erase the last useful widget projection.
-      guard !request.days.isEmpty || !request.workouts.isEmpty else { return }
-      let projection = WidgetHealthSummary.make(days: request.days, workouts: request.workouts,
-        annotations: request.annotations, analysis: summary.recoveryAnalysis)
-      if await WidgetOverviewStore.shared.save(projection) { WidgetCenter.shared.reloadAllTimelines() }
-      await HealthNotificationManager.shared.evaluate(summary: summary, days: request.days, stepsGoal: request.stepsGoal)
-    }
+    .task(id: overviewRequest) { await updateOverviewProjection() }
+  }
+  private func updateOverviewProjection() async {
+    let request = overviewRequest
+    guard let summary = try? await TrainingAnalysisWorker.shared.make(request), !Task.isCancelled else { return }
+    // An empty launch state must not erase the last useful widget projection.
+    guard !request.days.isEmpty || !request.workouts.isEmpty else { return }
+    let projection = WidgetHealthSummary.make(days: request.days, workouts: request.workouts,
+      annotations: request.annotations, analysis: summary.recoveryAnalysis)
+    if await WidgetOverviewStore.shared.save(projection) { WidgetCenter.shared.reloadAllTimelines() }
+    await HealthNotificationManager.shared.evaluate(summary: summary, days: request.days, stepsGoal: request.stepsGoal)
+  }
+  var body: some View {
+    healthObservers
     .onOpenURL { url in
       if url.host == "today" { selectedTab = 0 }
       else if url.host == "progress" { selectedTab = 1 }
