@@ -4,6 +4,75 @@ struct WidgetTrendPoint: Codable, Equatable, Sendable {
   let date: Date
   let value: Double
 }
+enum WidgetAnalyticsMode: String, Codable, CaseIterable, Identifiable, Sendable {
+  case recovery, fitness, activity, signals, muscles
+  var id: String { rawValue }
+  var title: String { rawValue.capitalized }
+  var symbol: String {
+    switch self { case .recovery: return "heart.circle"; case .fitness: return "chart.xyaxis.line"; case .activity: return "figure.run"; case .signals: return "waveform.path.ecg"; case .muscles: return "figure.strengthtraining.traditional" }
+  }
+  var availableSignals: [WidgetAnalyticsSignal] {
+    switch self {
+    case .recovery: return [.recovery, .sleep, .hrv, .restingHR]
+    case .fitness: return [.fitness, .cardio, .training, .exercise]
+    case .activity: return [.training, .steps, .exercise, .energy]
+    case .signals: return [.hrv, .restingHR, .sleep, .respiratoryRate, .oxygen, .weight]
+    case .muscles: return []
+    }
+  }
+}
+enum WidgetAnalyticsPeriod: String, Codable, CaseIterable, Identifiable, Sendable {
+  case week, month
+  var id: String { rawValue }
+  var days: Int { self == .week ? 7 : 28 }
+  var title: String { "\(days)d" }
+}
+enum WidgetAnalyticsSignal: String, Codable, CaseIterable, Identifiable, Sendable {
+  case recovery, fitness, training, sleep, hrv, restingHR, steps, exercise, stand, energy, cardio, respiratoryRate, oxygen, weight, bodyFat, bmi, height
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .recovery: return "Recovery"; case .fitness: return "Fitness"; case .training: return "Training"
+    case .sleep: return "Sleep"; case .hrv: return "HRV"; case .restingHR: return "Resting HR"; case .steps: return "Steps"
+    case .exercise: return "Exercise"; case .stand: return "Stand"; case .energy: return "Energy"; case .cardio: return "VO₂ max"
+    case .respiratoryRate: return "Respiration"; case .oxygen: return "Oxygen"; case .weight: return "Body mass"
+    case .bodyFat: return "Body fat"; case .bmi: return "BMI"; case .height: return "Height"
+    }
+  }
+  var unit: String {
+    switch self {
+    case .recovery, .fitness: return "/100"; case .training, .sleep, .exercise, .stand: return "min"
+    case .hrv: return "ms"; case .restingHR: return "bpm"; case .steps: return "steps"; case .energy: return "kcal"
+    case .cardio: return "mL/kg/min"; case .respiratoryRate: return "/min"; case .oxygen, .bodyFat: return "%"
+    case .weight: return "kg"; case .bmi: return "kg/m²"; case .height: return "cm"
+    }
+  }
+}
+struct WidgetAnalyticsSettings: Codable, Equatable, Sendable {
+  // Preserve existing Recovery placements while exposing one Analytics widget.
+  static let widgetKind = "RoburRecovery"
+  var mode: WidgetAnalyticsMode = .recovery
+  var period: WidgetAnalyticsPeriod = .month
+  var signals: [WidgetAnalyticsSignal] = [.recovery, .sleep, .hrv]
+  var isValid: Bool { signals.count <= 3 && Set(signals).count == signals.count && signals.allSatisfy { mode.availableSignals.contains($0) } && (mode == .muscles || !signals.isEmpty) }
+  mutating func select(_ mode: WidgetAnalyticsMode) { self.mode = mode; signals = Array(mode.availableSignals.prefix(3)) }
+  mutating func toggle(_ signal: WidgetAnalyticsSignal) {
+    guard mode.availableSignals.contains(signal) else { return }
+    if signals.contains(signal) { if signals.count > 1 { signals.removeAll { $0 == signal } } }
+    else { if signals.count == 3 { signals.removeFirst() }; signals.append(signal) }
+  }
+  mutating func cycleSignals() {
+    let available = mode.availableSignals
+    guard !available.isEmpty else { return }
+    let offset = ((signals.first.flatMap { available.firstIndex(of: $0) } ?? 0) + 1) % available.count
+    signals = (0..<min(3, available.count)).map { available[(offset + $0) % available.count] }
+  }
+}
+struct WidgetMetricTrend: Codable, Equatable, Identifiable, Sendable {
+  var id: String { signal.rawValue }
+  let signal: WidgetAnalyticsSignal
+  let points: [WidgetTrendPoint]
+}
 struct OverviewHealthReading: Codable, Equatable, Identifiable, Sendable {
   var id: String { key }
   let key: String
@@ -39,6 +108,7 @@ struct WidgetHealthSummary: Codable, Equatable, Sendable {
   var fitnessTrend: [WidgetTrendPoint] = []
   var cardioTrend: [WidgetTrendPoint] = []
   var activityTrend: [WidgetTrendPoint] = []
+  var signalTrends: [WidgetMetricTrend] = []
   var healthReadings: [OverviewHealthReading] = []
   var trainingMix: [OverviewTrainingMix] = []
   var trainingMixStart: Date? = nil
@@ -95,6 +165,14 @@ struct WidgetHealthSummary: Codable, Equatable, Sendable {
       guard let day = valid.last(where: { $0[keyPath: path].map { $0.isFinite && $0 >= 0 } ?? false }), let value = day[keyPath: path] else { return nil }
       return OverviewHealthReading(key: key, title: title, value: value, unit: unit, date: day.date)
     }
+    result.signalTrends = specs.compactMap { key, _, _, path in
+      guard let signal = WidgetAnalyticsSignal(rawValue: key) else { return nil }
+      let points = valid.compactMap { day in day[keyPath: path].flatMap { $0.isFinite && $0 >= 0 ? WidgetTrendPoint(date: day.date, value: $0) : nil } }
+      return WidgetMetricTrend(signal: signal, points: Array(points.suffix(28)))
+    }
+    result.signalTrends += [.init(signal: .recovery, points: Array(result.recoveryTrend.suffix(28))), .init(signal: .fitness, points: Array(result.fitnessTrend.suffix(28)))]
+    let trainingDays = Dictionary(grouping: completed, by: { calendar.startOfDay(for: $0.start) })
+    result.signalTrends.append(.init(signal: .training, points: trainingDays.keys.sorted().map { WidgetTrendPoint(date: $0, value: trainingDays[$0, default: []].reduce(0) { $0 + $1.minutes }) }))
     let mix = TrainingBalance.make(workouts: completed, now: now, days: 28, calendar: calendar)
     result.trainingMix = Array(mix.categories.prefix(5).map { item in
       OverviewTrainingMix(category: item.category.rawValue, title: item.category.title, symbol: item.category.symbol,
@@ -105,5 +183,17 @@ struct WidgetHealthSummary: Codable, Equatable, Sendable {
     result.muscleTraining = MuscleTrainingProjection.make(workouts: workouts, annotations: annotations, now: now, calendar: calendar)
     result.sourceThrough = ([valid.last?.date, completed.map(\.end).max()].compactMap { $0 }).max()
     return result
+  }
+}
+
+extension WidgetHealthSummary {
+  func chartSeries(settings: WidgetAnalyticsSettings, now: Date = Date(), calendar: Calendar = .current) -> [WidgetMetricTrend] {
+    let start = calendar.date(byAdding: .day, value: 1 - settings.period.days, to: calendar.startOfDay(for: now)) ?? now
+    return settings.signals.map { signal in
+      let points = signalTrends.first { $0.signal == signal }?.points ?? []
+      let valid = points.filter { $0.date >= start && $0.date <= now && $0.value.isFinite && $0.value >= 0 }
+      let unique = Dictionary(valid.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest })
+      return WidgetMetricTrend(signal: signal, points: Array(unique.values.sorted { $0.date < $1.date }.suffix(28)))
+    }
   }
 }

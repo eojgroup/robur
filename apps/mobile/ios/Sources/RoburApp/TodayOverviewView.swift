@@ -1,347 +1,375 @@
 import Charts
 import SwiftUI
 
-/// Overview uses a bounded, shared projection; Health queries and historical
-/// scoring never run in a view builder. Existing data stays visible on refresh.
+private enum AnalysisPanel: String, CaseIterable, Identifiable {
+  case signals = "Signals", muscles = "Muscles", sessions = "Sessions", map = "Map"
+  var id: String { rawValue }
+}
+
+/// A fixed workspace: chart and filters stay visible while only its inspector
+/// scrolls. Historical calculations and geometry are prepared away from the UI.
 @MainActor
 struct TodayOverviewView: View {
   @EnvironmentObject private var health: HealthKitClient
-  @EnvironmentObject private var journal: WorkoutJournal
   @ObservedObject private var cloud = CloudHealthSync.shared
+  @EnvironmentObject private var journal: WorkoutJournal
   @AppStorage("RoburMaxHeartRate") private var maxHR = 190.0
   @AppStorage("RoburStepsGoal") private var stepsGoal = 8000.0
   @AppStorage("RoburExerciseGoal") private var exerciseGoal = 30.0
   @State private var overview: WidgetHealthSummary?
-  @State private var insights: InsightsSummary?
-  @State private var guidance: [String] = []
+  @State private var analysis: RecoveryAnalysis?
+  @State private var readings: [AnalyticsMetric: [AnalyticsReading]] = [:]
+  @State private var signals: [AnalyticsSignal] = []
+  @State private var workouts: [WorkoutRecord] = []
+  @State private var highlights: [AnalyticsHighlight] = []
+  @State private var chartData = AnalyticsChartData()
+  @State private var dataRevision = 0
+  @State private var selected: Date?
+  @State private var chosen: [AnalyticsMetric] = [.recovery, .fitness, .trainingMinutes, .hrv]
+  @State private var scale: AnalyticsScale = .relative
+  @State private var panel: AnalysisPanel = .signals
+  @State private var musclePeriod: MuscleHeatmapPeriod = .month
+  @State private var selectedMuscle: MuscleGroup?
   @State private var draft: PlanEntry?
+  @State private var detail: WorkoutRecord?
+  @State private var routeWorkout: WorkoutRecord?
   @State private var updating = false
-  @State private var initialOverviewRead = false
+  @State private var calculationID = UUID()
+  @State private var initialCacheRead = false
+  init(muscles: Bool = false) { _panel = State(initialValue: muscles ? .muscles : .signals) }
   private var request: TrainingAnalysisRequest {
     TrainingAnalysisRequest(days: health.dailyMetrics, workouts: health.analyticsWorkouts,
       annotations: journal.annotations, maxHR: maxHR, stepsGoal: stepsGoal,
-      exerciseGoal: exerciseGoal, historyStart: health.analyticsHistoryStart,
-      fitnessReference: health.fitnessReference)
+      exerciseGoal: exerciseGoal, historyStart: health.analyticsHistoryStart, fitnessReference: health.fitnessReference)
   }
+  private var start: Date { health.historyRange.startDate() ?? readings.values.compactMap { $0.first?.date }.min() ?? Date() }
+  private var plotKey: String { "\(dataRevision)|\(chosen.map(\.rawValue).joined(separator: ","))|\(scale.rawValue)|\(health.historyRange.rawValue)" }
 
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          statusHeader
-          if !health.authorizationRequested && !(overview?.hasData ?? false) { HistoryPermissionView() }
-          importStatus
-          AdaptiveCardLayout { recoveryCard; fitnessCard }
-          AdaptiveCardLayout { fitnessTrendCard; trainingSpectrum }
-          muscleCard
-          nextSteps
-          healthSignals
-          NavigationLink {
-            ScrollView { HealthOverviewView().padding() }.background(RoburStyle.background)
-          } label: { Label("Explore scores, baselines & reports", systemImage: "waveform.path.ecg") }
-          Text("Robur scores describe recorded wellness and training patterns. Measurement dates and coverage matter; a score is not a diagnosis or a prediction of injury.")
-            .font(.caption).foregroundStyle(.secondary)
-        }.frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity)
-      }
-      .background(RoburStyle.background)
-      .navigationTitle("Today").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        NavigationLink { HealthSettingsView() } label: { Image(systemName: "slider.horizontal.3") }
-          .accessibilityLabel("Goals, appearance and notifications")
-      }
-      .task {
-        let cached = await WidgetOverviewStore.shared.read()
-        if overview == nil { overview = cached }
-        initialOverviewRead = true
-        await updateOverview()
-        if health.authorizationRequested { await health.refreshTodaySnapshot() }
-      }
-      .task(id: request) { if initialOverviewRead { await updateOverview() } }
-      .onChange(of: cloud.accountHealth) { previous, current in
-        if previous != nil && current == nil { overview = nil; insights = nil }
-      }
-      .onChange(of: cloud.connected) { _, connected in
-        if !connected { overview = nil; insights = nil; guidance = [] }
-      }
-      .onChange(of: cloud.accountID) { _, _ in overview = nil; insights = nil; guidance = [] }
-      .refreshable {
-        await health.refreshTodaySnapshot()
-        await health.loadHistory(range: health.historyRange)
-      }
-      .sheet(item: $draft) { entry in
-        TrainingPlanEditor(entry: entry, store: .shared, isNew: true)
-      }
+  var body: some View { NavigationStack { presentedWorkspace } }
+  private var presentedWorkspace: some View {
+    observedWorkspace
+      .sheet(item: $draft) { TrainingPlanEditor(entry: $0, store: .shared, isNew: true) }
+      .sheet(item: $detail) { WorkoutDetailView(workout: $0) }
+      .sheet(item: $routeWorkout) { NavigationStack { WorkoutRouteView(workout: $0) } }
+  }
+  private var observedWorkspace: some View {
+    workspace
+      .task { await restoreOverview(); if health.authorizationRequested { await health.refreshTodaySnapshot() } }
+      .task(id: request) { if initialCacheRead { await updateData() } }
+      .task(id: plotKey) { await prepareChart() }
+      .onChange(of: health.historyRange) { _, _ in selected = nil; Task { await updateData() } }
+      .onChange(of: cloud.accountID) { _, _ in overview = nil; readings = [:]; signals = [] }
+  }
+  private var workspace: some View {
+    GeometryReader { geometry in
+      VStack(spacing: 8) {
+        statusStrip
+        rangeControls
+        metricTags
+        if geometry.size.width >= 850 || (geometry.size.width >= 650 && geometry.size.height < 450) { wideWorkspace }
+        else { narrowWorkspace(height: geometry.size.height) }
+      }.padding(.horizontal, 12).padding(.vertical, 8)
+    }.background(RoburStyle.background)
+      .navigationTitle("Analyze").navigationBarTitleDisplayMode(.inline)
+      .toolbar { workspaceToolbar }
+  }
+  @ToolbarContentBuilder private var workspaceToolbar: some ToolbarContent {
+    ToolbarItemGroup(placement: .topBarTrailing) {
+      NavigationLink { AnalyticsExplorerView() } label: { Image(systemName: "chart.xyaxis.line") }.accessibilityLabel("Advanced comparison and reports")
+      Menu {
+        Button("Refresh Health", systemImage: "arrow.clockwise") { Task { await refresh() } }
+        Button("Manage Health access", systemImage: "heart.text.square") { health.requestAuthorization() }
+        NavigationLink { HealthSettingsView() } label: { Label("Settings", systemImage: "slider.horizontal.3") }
+      } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Data and display actions")
     }
   }
-
-  private var statusHeader: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("ROBUR / HUMAN PERFORMANCE").font(.caption.monospaced().weight(.semibold)).tracking(2).foregroundStyle(RoburStyle.orange)
-      Text("Your body, in perspective.").font(.largeTitle.bold())
+  private var statusStrip: some View {
+    HStack(spacing: 6) {
+      Circle().fill(health.isLoadingHistory || updating ? RoburStyle.orange : RoburStyle.green).frame(width: 6, height: 6)
+      Text(health.isLoadingHistory || updating ? "UPDATING" : "ROBUR / ANALYTICS").font(.caption2.monospaced().weight(.semibold))
+      Spacer()
+      if let score = overview?.recovery { Text("REC \(score)").foregroundStyle(RoburStyle.orange) }
+      if let score = overview?.fitness { Text("FIT \(score)").foregroundStyle(RoburStyle.green) }
+      if health.historyError != nil || health.lastError != nil {
+        Button("RETRY") { Task { await refresh() } }.font(.caption2.monospaced())
+      } else if health.cachedHistoryDate != nil { Text("CACHED").foregroundStyle(.secondary) }
+    }.font(.caption2.monospaced()).lineLimit(1)
+  }
+  private var rangeControls: some View {
+    HStack(spacing: 8) {
+      Picker("Period", selection: Binding(get: { health.historyRange }, set: { value in Task { await health.loadHistory(range: value) } })) {
+        ForEach(HistoryRange.allCases) { Text($0.rawValue).tag($0) }
+      }.pickerStyle(.segmented)
+      Menu {
+        Picker("Scale", selection: $scale) {
+          Text("Range 0–100").tag(AnalyticsScale.relative)
+          Text("Change from baseline %").tag(AnalyticsScale.percent)
+          Text("Standard deviations").tag(AnalyticsScale.zScore)
+        }
+      } label: { Image(systemName: "slider.horizontal.3").frame(width: 28, height: 30) }.accessibilityLabel("Chart scale")
+    }
+  }
+  private var metricTags: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
-        Circle().fill(health.isLoadingHistory ? RoburStyle.orange : RoburStyle.green).frame(width: 7, height: 7)
-        if health.isLoadingHistory || updating { Text("Updating · saved data stays available") }
-        else if let through = overview?.sourceThrough { Text("Latest observation · \(through.formatted(date: .abbreviated, time: .omitted))") }
-        else { Text("Connect Health to build your personal overview") }
-      }.font(.caption).foregroundStyle(.secondary)
-      if let saved = health.cachedHistoryDate {
-        Text("Device cache · \(saved.formatted(date: .abbreviated, time: .shortened))").font(.caption2).foregroundStyle(.secondary)
+        ForEach(chosen) { metric in
+          Button { if chosen.count > 1 { chosen.removeAll { $0 == metric } } } label: {
+            VStack(alignment: .leading, spacing: 3) {
+              HStack(spacing: 4) {
+                Circle().fill(MetricColors.color(metric.rawValue)).frame(width: 5, height: 5)
+                Text(metric.title).font(.caption2.weight(.medium))
+                Image(systemName: "xmark").font(.system(size: 8))
+              }
+              Text(inspectedValue(metric)).font(.caption.monospaced().weight(.semibold))
+            }.padding(.horizontal, 8).padding(.vertical, 6)
+              .background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+          }.buttonStyle(.plain).disabled(chosen.count == 1).accessibilityLabel("\(metric.title), \(inspectedValue(metric)). Remove overlay")
+        }
+        Menu {
+          ForEach(AnalyticsMetric.allCases.filter { !chosen.contains($0) }) { metric in
+            Button(metric.title) { chosen.append(metric) }.disabled(chosen.count >= 6)
+          }
+        } label: { Image(systemName: "plus.circle").padding(8) }.accessibilityLabel("Add metric overlay")
       }
-      if let saved = cloud.accountHealthCachedAt {
-        Text("Account cache · \(saved.formatted(date: .abbreviated, time: .shortened)) · waiting for sync")
-          .font(.caption2).foregroundStyle(.secondary)
-      }
+    }.frame(height: 54)
+  }
+  private var wideWorkspace: some View {
+    HStack(alignment: .top, spacing: 10) {
+      VStack(spacing: 8) { timeline; chartFootnote; eventStrip }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      VStack(spacing: 8) { panelPicker; inspector }.frame(width: 330)
     }
   }
-
-  @ViewBuilder private var importStatus: some View {
-    if health.healthRecoveryRequired || health.historyError != nil || health.lastError != nil {
-      VStack(alignment: .leading, spacing: 10) {
-        Label("Health connection needs attention", systemImage: "heart.text.square").font(.headline)
-        Text(health.historyError ?? health.lastError ?? "A previous import was interrupted. Your saved data is still available.")
-          .font(.subheadline).foregroundStyle(.secondary)
-        Button("Retry Health loading") {
-          Task {
-            if health.healthRecoveryRequired { await health.retryInterruptedHealthImport() }
-            else { await health.refreshTodaySnapshot(); await health.loadHistory(range: health.historyRange) }
-          }
-        }.buttonStyle(.bordered).disabled(health.isLoadingHistory)
-      }.roburCard()
+  private func narrowWorkspace(height: CGFloat) -> some View {
+    VStack(spacing: 7) {
+      timeline.frame(height: max(135, min(260, height * 0.34)))
+      chartFootnote
+      panelPicker
+      inspector.frame(maxHeight: .infinity)
     }
   }
-
-  private var recoveryCard: some View {
-    OverviewScoreCard(title: "Recovery", symbol: "waveform.path.ecg", value: overview?.recovery,
-      points: overview?.recoveryTrend ?? [], color: RoburStyle.orange,
-      subtitle: insights?.recoveryAnalysis.confidence ?? "Building your baseline",
-      detail: insights.map { "\(Int(($0.recoveryAnalysis.coverage * 100).rounded()))% signal coverage · \($0.recoveryAnalysis.baselineDays) baseline days" }
-        ?? "Sleep, autonomic signals and recorded load")
-  }
-  private var fitnessCard: some View {
-    OverviewScoreCard(title: "Fitness", symbol: "figure.run", value: overview?.fitness,
-      points: overview?.fitnessTrend ?? [], color: RoburStyle.green,
-      subtitle: "Your training & activity trajectory",
-      detail: "Personal index · view measured VO₂ max below")
-  }
-
-  private var fitnessTrendCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      sectionLabel("CARDIO FITNESS", symbol: "heart.circle")
-      HStack(alignment: .firstTextBaseline) {
-        Text(overview?.cardioFitness.map { String(format: "%.1f", $0) } ?? "—").font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
-        Text("mL/kg/min").font(.caption).foregroundStyle(.secondary)
-      }
-      OverviewTrend(points: overview?.cardioTrend ?? [], color: RoburStyle.orange)
-        .frame(height: 100)
-      if let date = overview?.cardioDate { Text("VO₂ max observation · \(date.formatted(date: .abbreviated, time: .omitted))").font(.caption).foregroundStyle(.secondary) }
-      Text("Compare aerobic measurements with your strength, sport and endurance history in Progress. Robur does not convert other training into measured VO₂ max.")
-        .font(.caption).foregroundStyle(.secondary)
-    }.roburCard()
-  }
-
-  private var trainingSpectrum: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      sectionLabel("TRAINING SPECTRUM / 28 DAYS", symbol: "circle.hexagongrid")
-      if (overview?.trainingMix ?? []).isEmpty { Text("Recorded sessions will show your mix of endurance, strength, mobility and sport.").font(.subheadline).foregroundStyle(.secondary) }
-      ForEach(overview?.trainingMix ?? []) { item in
-        VStack(spacing: 6) {
-          HStack {
-            Label(item.title, systemImage: item.symbol).font(.subheadline)
-            Spacer()
-            Text("\(Int(item.minutes.rounded())) min").font(.caption.monospaced())
-          }
-          GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-              Capsule().fill(RoburStyle.ink.opacity(0.06))
-              Capsule().fill(item.category == "strength" ? RoburStyle.orange : RoburStyle.green)
-                .frame(width: geometry.size.width * mixFraction(item.minutes))
-            }
-          }.frame(height: 6)
+  private var timeline: some View {
+    ZStack {
+      Chart {
+        ForEach(chartData.points) { point in
+          LineMark(x: .value("Date", point.date), y: .value("Value", point.value),
+            series: .value("Series", "\(point.metric.rawValue)-\(point.segment)"))
+            .foregroundStyle(by: .value("Metric", point.metric.title)).lineStyle(StrokeStyle(lineWidth: 1.5))
         }
+        if let selected { RuleMark(x: .value("Inspect", selected)).foregroundStyle(RoburStyle.ink.opacity(0.4)).lineStyle(StrokeStyle(dash: [3, 3])) }
+      }.chartForegroundStyleScale(domain: chosen.map(\.title), range: chosen.map { MetricColors.color($0.rawValue) })
+        .chartLegend(.hidden).chartYScale(domain: plotDomain)
+        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
+        .chartXSelection(value: $selected)
+      if chartData.points.isEmpty {
+        VStack(spacing: 7) {
+          Text(updating || health.isLoadingHistory ? "Loading saved signals…" : "Choose signals with recorded data").font(.subheadline)
+          if !health.authorizationRequested { Button("Connect Health") { health.requestAuthorization() }.buttonStyle(.bordered) }
+          if health.healthRecoveryRequired { Button("Retry Health import") { Task { await health.retryInterruptedHealthImport() } } }
+        }.padding(10).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
       }
-      Text("Different activities support different abilities. Strength can complement endurance; sport brings skill practice. These are activity labels, not measurements of muscle strength or coordination.")
-        .font(.caption).foregroundStyle(.secondary)
-    }.roburCard()
+    }.padding(8).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+      .accessibilityLabel("Combined analytics timeline. Drag to inspect a date; original values appear in metric tags.")
   }
-
-  private var muscleCard: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      sectionLabel("MUSCLE ATLAS", symbol: "figure.strengthtraining.functional")
-      Text("See your focus. Shape your next session.").font(.title2.bold())
+  private var plotDomain: ClosedRange<Double> {
+    if scale == .relative { return -5...105 }
+    let low = min(0, chartData.points.map(\.value).min() ?? 0), high = max(1, chartData.points.map(\.value).max() ?? 1)
+    let margin = (high - low) * 0.08
+    return (low - margin)...(high + margin)
+  }
+  private var chartFootnote: some View {
+    HStack(alignment: .top, spacing: 6) {
+      Text(selected.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "LATEST")
+        .font(.caption2.monospaced().weight(.semibold))
+      Spacer()
+      Text(scale == .relative ? "Each signal’s range 0–100 · raw values above" : scale == .percent ? "% vs prior 30d · 7 observations required" : "σ vs prior 30d · gaps stay empty")
+        .font(.system(size: 9)).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+    }
+  }
+  private var panelPicker: some View {
+    Picker("Inspector", selection: $panel) { ForEach(AnalysisPanel.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+  }
+  @ViewBuilder private var inspector: some View {
+    switch panel {
+    case .signals: signalInspector
+    case .muscles: muscleInspector
+    case .sessions: sessionInspector
+    case .map: mapInspector
+    }
+  }
+  private var signalInspector: some View {
+    ScrollView {
+      LazyVStack(spacing: 0) {
+        signalTableHeader
+        ForEach(signals) { signal in signalRow(signal) }
+        eventStrip
+        if let error = health.historyError ?? health.lastError { Text(error).font(.caption).foregroundStyle(.secondary).padding(8) }
+      }
+    }.background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+  }
+  private var signalTableHeader: some View {
+    HStack { Text("SIGNAL / DATE"); Spacer(); Text("LATEST"); Text("Δ BASELINE").frame(width: 76, alignment: .trailing) }
+      .font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary).padding(8)
+  }
+  private func signalRow(_ signal: AnalyticsSignal) -> some View {
+    Button { toggle(signal.metric) } label: {
+      HStack(spacing: 6) {
+        Circle().fill(chosen.contains(signal.metric) ? MetricColors.color(signal.metric.rawValue) : RoburStyle.ink.opacity(0.15)).frame(width: 5, height: 5)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(signal.metric.title).font(.system(size: 11, weight: .medium))
+          Text(signal.date, format: .dateTime.day().month(.abbreviated)).font(.system(size: 9)).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 2)
+        Text("\(signal.value.formatted(.number.precision(.fractionLength(0...1)))) \(signal.metric.unit)")
+          .font(.system(size: 11, design: .monospaced))
+        VStack(alignment: .trailing, spacing: 2) {
+          Text(signal.deltaPercent.map { String(format: "%+.1f%%", $0) } ?? "—")
+            .foregroundStyle(deltaColor(signal.deltaPercent))
+          Text(signal.variationPercent.map { String(format: "CV %.1f%%", $0) } ?? "\(signal.observations) obs")
+            .font(.system(size: 8, design: .monospaced)).foregroundStyle(.secondary)
+        }.font(.system(size: 10, design: .monospaced)).frame(width: 70, alignment: .trailing)
+      }.padding(.horizontal, 8).padding(.vertical, 7)
+        .background(chosen.contains(signal.metric) ? RoburStyle.orange.opacity(0.05) : Color.clear)
+    }.buttonStyle(.plain).accessibilityLabel("\(signal.metric.title), \(signal.value) \(signal.metric.unit), \(signal.observations) baseline observations. Toggle overlay")
+      .overlay(alignment: .bottom) { Divider().opacity(0.4) }
+  }
+  private var muscleInspector: some View {
+    VStack(spacing: 6) {
       if let projection = overview?.muscleTraining {
-        MuscleBodyMap(coverage: projection.exposure, onSelect: { draft = TrainingPlanSeed.make(muscle: $0) })
-          .frame(maxWidth: 390).frame(maxWidth: .infinity)
-        HStack(spacing: 14) {
-          legend("Tagged in 7 days", color: RoburStyle.orange)
-          legend("Earlier in 28 days", color: Color.brown)
-          legend("No recent tags", color: RoburStyle.green)
-        }.font(.caption2)
-        Text(projection.coverageText).font(.caption).foregroundStyle(.secondary)
-        Text("Tap a muscle to draft a session. Colours describe reviewed sessions, not muscle recovery. Untagged sessions leave gaps in this picture.")
-          .font(.caption).foregroundStyle(.secondary)
-        DisclosureGroup("Anatomy & recorded exposure") {
-          ForEach(projection.exposure) { item in
-            Button { draft = TrainingPlanSeed.make(muscle: item.group) } label: {
-              HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                  Text(item.group.latinName).font(.subheadline.weight(.medium))
-                  Text("\(item.group.rawValue) · \(item.status)").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(); Image(systemName: "plus.circle").foregroundStyle(RoburStyle.orange)
-              }.padding(.vertical, 5)
-            }.buttonStyle(.plain)
-          }
-        }.font(.subheadline)
-      } else { Text("Review a workout and tag muscle groups to start your atlas.").font(.subheadline).foregroundStyle(.secondary) }
-    }.roburCard()
-  }
-
-  private var nextSteps: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      sectionLabel("NEXT STEPS", symbol: "arrow.up.forward")
-      if let summary = insights {
-        HStack {
-          Text(summary.loadStatus).font(.headline)
-          Spacer()
-          Text("\(Int(summary.load7.rounded())) AU / 7d").font(.caption.monospaced())
+        Picker("Muscle period", selection: $musclePeriod) {
+          Text("7d").tag(MuscleHeatmapPeriod.week)
+          Text("28d").tag(MuscleHeatmapPeriod.month)
+        }.pickerStyle(.segmented)
+        MuscleBodyMap(coverage: projection.exposure, selected: selectedMuscle, onSelect: { selectedMuscle = $0 }, compact: true, period: musclePeriod)
+          .frame(maxHeight: .infinity)
+        if let group = selectedMuscle {
+          Button { draft = TrainingPlanSeed.make(muscle: group) } label: { Label("Plan \(group.latinName)", systemImage: "plus.circle") }
+            .font(.caption).buttonStyle(.bordered)
         }
-        Text("Load uses rated sessions. \(summary.recoveryAnalysis.loadCoverage.map { "\(Int(($0 * 100).rounded()))% of recent workouts have eligible effort." } ?? "Effort coverage is still building.")")
-          .font(.caption).foregroundStyle(.secondary)
-      }
-      ForEach(Array(guidance.prefix(3).enumerated()), id: \.offset) { _, text in
-        Text(text).font(.subheadline)
-      }
-      if let projection = overview?.muscleTraining {
-        let focus = projection.focusCandidates(expected: Set(MuscleGroup.allCases))
-        if let first = focus.first {
-          Button { draft = TrainingPlanSeed.make(muscle: first) } label: {
-            Label("Consider \(first.latinName)", systemImage: "plus.circle")
-          }.buttonStyle(.bordered)
-          Text("For a full-body goal: less represented in tagged sessions. Check incomplete tags, your goals and how you feel before adding work.")
-            .font(.caption).foregroundStyle(.secondary)
+        Text("\(projection.coverageText) · associated session minutes, not activation time").font(.system(size: 9)).foregroundStyle(.secondary)
+      } else { Text("Add muscle tags to workout reviews to build the heatmap.").font(.caption).foregroundStyle(.secondary) }
+    }.padding(8).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+  }
+  private var sessionInspector: some View {
+    ScrollView {
+      LazyVStack(spacing: 0) {
+        ForEach(workouts) { workout in
+          Button { detail = workout } label: { sessionRow(workout) }.buttonStyle(.plain)
         }
+        if workouts.isEmpty { Text("No recorded sessions in this period").font(.caption).foregroundStyle(.secondary).padding() }
       }
-    }.roburCard()
+    }.background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
   }
-
-  private var healthSignals: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      sectionLabel("HEALTH SIGNALS", symbol: "cross.case")
-      Text("The wider picture").font(.title2.bold())
-      if let readings = overview?.healthReadings, !readings.isEmpty {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), alignment: .leading)], alignment: .leading, spacing: 14) {
-          ForEach(readings) { reading in
-            VStack(alignment: .leading, spacing: 5) {
-              Text(reading.title).font(.caption).foregroundStyle(.secondary)
-              Text("\(reading.value.formatted(.number.precision(.fractionLength(0...1)))) \(reading.unit)")
-                .font(.headline.monospacedDigit())
-              Text(reading.date, format: .dateTime.day().month(.abbreviated)).font(.caption2).foregroundStyle(.secondary)
-            }.frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
-              .padding(10).background(RoburStyle.background, in: RoundedRectangle(cornerRadius: 12))
-          }
+  private func sessionRow(_ workout: WorkoutRecord) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: workout.symbol).foregroundStyle(MetricColors.training(workout.activityType.category)).frame(width: 18)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(workout.title).font(.system(size: 12, weight: .medium))
+        Text(workout.start, format: .dateTime.day().month(.abbreviated)).font(.system(size: 9)).foregroundStyle(.secondary)
+      }
+      Spacer()
+      Text("\(Int(workout.minutes))m").font(.caption.monospaced())
+      if let effort = workout.appleEffort { Text(String(format: "E %.1f", effort)).font(.system(size: 10, design: .monospaced)).foregroundStyle(RoburStyle.orange) }
+    }.padding(9).overlay(alignment: .bottom) { Divider().opacity(0.4) }
+  }
+  private var mapInspector: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 8) {
+        Text("WORKOUT ROUTES").font(.caption2.monospaced().weight(.semibold))
+        Text("Choose a session to read its route from Apple Health. Route coordinates stay on this device.").font(.caption).foregroundStyle(.secondary)
+        ForEach(workouts.filter { $0.activityType.category == .endurance }.prefix(30)) { workout in
+          Button { routeWorkout = workout } label: { sessionRow(workout) }.buttonStyle(.plain)
         }
-      } else {
-        Text("Sleep, HRV, resting heart rate, activity, breathing and body measurements appear here when available. Health access never guarantees that a measurement exists.")
-          .font(.subheadline).foregroundStyle(.secondary)
+        if workouts.isEmpty { Text("Load workout history to explore recorded routes.").font(.caption).foregroundStyle(.secondary) }
+      }.padding(8)
+    }.background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+  }
+  private var eventStrip: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      if let analysis {
+        Text("COVERAGE \(Int((analysis.coverage * 100).rounded()))% · BASELINE \(analysis.baselineDays)d · \(analysis.methodologyVersion)")
+          .font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
       }
-    }.roburCard()
+      ForEach(Array(highlights.suffix(3))) { item in
+        HStack(spacing: 5) { Text(item.title).font(.system(size: 10, weight: .medium)); Text(item.start, format: .dateTime.day().month()).font(.system(size: 9)).foregroundStyle(.secondary) }
+      }
+      Text("Changes describe observations, not good/bad outcomes. Unrated or untagged sessions remain unknown.").font(.system(size: 9)).foregroundStyle(.secondary)
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
   }
-
-  private func sectionLabel(_ title: String, symbol: String) -> some View {
-    Label(title, systemImage: symbol).font(.caption.monospaced().weight(.semibold)).tracking(1).foregroundStyle(RoburStyle.orange)
+  private func deltaColor(_ value: Double?) -> Color { guard let value else { return .secondary }; return value >= 0 ? RoburStyle.orange : RoburStyle.green }
+  private func toggle(_ metric: AnalyticsMetric) { if chosen.contains(metric) { if chosen.count > 1 { chosen.removeAll { $0 == metric } } } else if chosen.count < 6 { chosen.append(metric) } }
+  private func inspectedValue(_ metric: AnalyticsMetric) -> String {
+    let values = readings[metric] ?? []
+    let point = selected.flatMap { target in values.first { Calendar.current.isDate($0.date, inSameDayAs: target) } } ?? (selected == nil ? values.last : nil)
+    return point.map { "\($0.value.formatted(.number.precision(.fractionLength(0...1)))) \(metric.unit)" } ?? "— \(metric.unit)"
   }
-  private func legend(_ title: String, color: Color) -> some View {
-    Label { Text(title) } icon: { Circle().fill(color).frame(width: 6, height: 6) }
+  private func restoreOverview() async {
+    let owner = cloud.accountID
+    let saved = await WidgetOverviewStore.shared.read()
+    if overview == nil && owner == cloud.accountID { overview = saved }
+    initialCacheRead = true
+    await updateData()
   }
-  private func mixFraction(_ minutes: Double) -> Double {
-    let total = (overview?.trainingMix ?? []).reduce(0) { $0 + $1.minutes }
-    return total > 0 ? min(1, max(0, minutes / total)) : 0
-  }
-  private func updateOverview() async {
-    updating = true
-    defer { updating = false }
+  private func updateData() async {
     let captured = request
-    // Initial empty publications are not a new observation. Preserve a saved
-    // overview until the local/cache/account import has produced its snapshot.
     if captured.days.isEmpty && captured.workouts.isEmpty && overview?.hasData == true && health.healthHistoryRevision == nil { return }
-    guard let result = try? await TodayProjectionWorker.shared.make(captured), !Task.isCancelled else { return }
-    insights = result.insights; overview = result.overview; guidance = result.guidance
+    let id = UUID(); calculationID = id; updating = true
+    defer { if calculationID == id { updating = false } }
+    guard let result = try? await TrainingAnalysisWorker.shared.analytics(captured), !Task.isCancelled,
+      let projection = try? await TodayProjectionWorker.shared.make(captured), !Task.isCancelled,
+      captured == request, calculationID == id else { return }
+    analysis = result.analysis; readings = result.readings; overview = projection.overview
+    highlights = result.highlights; signals = projection.signals
+    workouts = captured.workouts.filter { $0.start >= start && $0.end <= Date() && $0.end >= $0.start && $0.minutes.isFinite && $0.minutes > 0 }.sorted { $0.start > $1.start }
+    dataRevision += 1
   }
+  private func prepareChart() async {
+    let key = plotKey
+    guard let result = try? await TrainingAnalysisWorker.shared.charts(series: readings, history: analysis?.history ?? [],
+      metrics: chosen, scale: scale, start: start, grain: nil, fitness: false, x: .acuteLoad, y: .recovery, lag: 0), !Task.isCancelled, key == plotKey else { return }
+    chartData = result
+  }
+  private func refresh() async { await health.refreshTodaySnapshot(); await health.loadHistory(range: health.historyRange) }
 }
 
-struct OverviewScoreCard: View {
-  let title: String
-  let symbol: String
-  let value: Int?
-  let points: [WidgetTrendPoint]
-  let color: Color
-  let subtitle: String
-  let detail: String
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Label(title.uppercased(), systemImage: symbol).font(.caption.monospaced().weight(.semibold)).tracking(1)
-      HStack(alignment: .firstTextBaseline, spacing: 5) {
-        Text(value.map(String.init) ?? "—").font(.system(size: 60, weight: .medium, design: .rounded)).monospacedDigit().foregroundStyle(color)
-        Text("/ 100").font(.caption.monospaced()).foregroundStyle(.secondary)
-        Spacer()
-        Gauge(value: Double(value ?? 0), in: 0...100) { Text(title) }.gaugeStyle(.accessoryCircularCapacity)
-          .tint(color).accessibilityLabel("\(title) \(value.map(String.init) ?? "not enough data")")
-      }
-      Text(subtitle).font(.headline)
-      OverviewTrend(points: points, color: color, score: true).frame(height: 85)
-      Text(detail).font(.caption).foregroundStyle(.secondary)
-    }.roburCard()
-  }
+struct AnalyticsSignal: Identifiable, Sendable {
+  var id: String { metric.rawValue }
+  let metric: AnalyticsMetric
+  let date: Date
+  let value: Double
+  let deltaPercent: Double?
+  let observations: Int
+  let variationPercent: Double?
 }
-
-struct OverviewTrend: View {
-  let points: [WidgetTrendPoint]
-  let color: Color
-  var score = false
-  var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      if points.count >= 2 {
-        Chart(Array(points.enumerated()), id: \.offset) { _, point in
-          LineMark(x: .value("Date", point.date), y: .value("Value", point.value))
-            .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2))
-        }
-        .chartYScale(domain: score ? 0...100 : extent)
-        .chartYAxis(.hidden).chartXAxis(.hidden)
-        .accessibilityLabel("\(points.count) dated observations, latest \(points.last!.value.formatted(.number.precision(.fractionLength(0...1))))")
-        HStack {
-          Text(points.first!.date, format: .dateTime.day().month(.abbreviated))
-          Spacer()
-          Text(points.last!.date, format: .dateTime.day().month(.abbreviated))
-        }.font(.caption2.monospaced()).foregroundStyle(.secondary)
-      } else {
-        VStack(alignment: .leading, spacing: 5) {
-          Image(systemName: "chart.xyaxis.line").foregroundStyle(color)
-          Text("Building a trend").font(.subheadline.weight(.medium))
-          Text("At least two observations needed").font(.caption).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-      }
+enum AnalyticsSignalProjection {
+  static func make(series: [AnalyticsMetric: [AnalyticsReading]], now: Date = Date()) -> [AnalyticsSignal] {
+    AnalyticsMetric.allCases.compactMap { metric in
+      let values = (series[metric] ?? []).filter { $0.date <= now && $0.value.isFinite }.sorted { $0.date < $1.date }
+      guard let latest = values.last else { return nil }
+      let compared = MetricAnalytics.compare(values, scale: .percent).last { Calendar.current.isDate($0.date, inSameDayAs: latest.date) }
+      let lower = Calendar.current.date(byAdding: .day, value: -30, to: latest.date) ?? latest.date
+      let baseline = values.filter { $0.date >= lower && $0.date < latest.date }.map(\.value)
+      let mean = baseline.isEmpty ? 0 : baseline.reduce(0, +) / Double(baseline.count)
+      let variance = baseline.isEmpty ? 0 : baseline.reduce(0) { $0 + pow($1 - mean, 2) } / Double(baseline.count)
+      let cv = baseline.count >= 7 && abs(mean) > 0 ? sqrt(variance) / abs(mean) * 100 : nil
+      return AnalyticsSignal(metric: metric, date: latest.date, value: latest.value,
+        deltaPercent: compared?.value, observations: baseline.count, variationPercent: cv.flatMap { $0.isFinite ? $0 : nil })
     }
   }
-  private var extent: ClosedRange<Double> {
-    let lower = points.map(\.value).min() ?? 0, upper = points.map(\.value).max() ?? 1
-    let padding = max((upper - lower) * 0.15, 1)
-    return (lower - padding)...(upper + padding)
-  }
 }
-
 struct TodayProjection: Sendable {
   let insights: InsightsSummary
   let overview: WidgetHealthSummary
   let guidance: [String]
+  let signals: [AnalyticsSignal]
 }
 actor TodayProjectionWorker {
   static let shared = TodayProjectionWorker()
   func make(_ request: TrainingAnalysisRequest, now: Date = Date()) async throws -> TodayProjection {
     let insights = try await TrainingAnalysisWorker.shared.make(request, now: now)
+    let analytics = try await TrainingAnalysisWorker.shared.analytics(request, now: now)
     try Task.checkCancellation()
-    let overview = WidgetHealthSummary.make(days: request.days, workouts: request.workouts,
-      annotations: request.annotations, analysis: insights.recoveryAnalysis, now: now)
-    return TodayProjection(insights: insights, overview: overview,
-      guidance: TrainingGuidance.suggestions(workouts: request.workouts, now: now))
+    return TodayProjection(insights: insights, overview: WidgetHealthSummary.make(days: request.days, workouts: request.workouts,
+      annotations: request.annotations, analysis: insights.recoveryAnalysis, now: now), guidance: TrainingGuidance.suggestions(workouts: request.workouts, now: now), signals: AnalyticsSignalProjection.make(series: analytics.readings, now: now))
   }
 }

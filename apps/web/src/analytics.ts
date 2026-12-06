@@ -42,13 +42,13 @@ export function trainingContextSeries(records:HealthRecord[]):Series[] {
     const type=String(r.data.activityType??"other");
     const category=["traditionalStrength","functionalStrength"].includes(type)?"strength":type==="mobility"?"mobility":["tennis","racketSports"].includes(type)?"sport":["running","cycling","walking","swimming","hiit","hiking","rowing"].includes(type)?"endurance":"other";
     return category===key;
-  }})),...["Chest","Back","Shoulders","Arms","Core","Quads","Hamstrings","Glutes","Calves"].map(muscle=>({key:`muscle${muscle}`,title:`${muscle} sessions`,unit:"sessions",match:(r:HealthRecord)=>{
+  }})),...["Chest","Back","Shoulders","Arms","Core","Quads","Hamstrings","Glutes","Calves"].map(muscle=>({key:`muscle${muscle}`,title:`${muscle} associated duration`,unit:"min",match:(r:HealthRecord)=>{
     const review=r.data.review;return !!review&&typeof review==="object"&&!Array.isArray(review)&&Array.isArray(review.muscles)&&review.muscles.includes(muscle);
   }}))];
   return specs.map(spec=>{
     const days=new Map<string,Point>();
     for(const r of records)if(r.kind==="workout"&&spec.match(r)){
-      const date=day(r), value=spec.unit==="min"?number(r.data.minutes):1;
+      const date=day(r), value=number(r.data.minutes);
       if(value!==undefined&&value>0)days.set(date,{date,value:(days.get(date)?.value??0)+value,record:r});
     }
     return {key:spec.key,title:spec.title,unit:spec.unit,color:metricColor(spec.key),points:[...days.values()].sort((a,b)=>a.date.localeCompare(b.date))};

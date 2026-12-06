@@ -138,6 +138,9 @@ struct WorkoutDetailView: View {
         overviewSection
         effortSection
         analysisSection
+        Section("Location") {
+          NavigationLink { WorkoutRouteView(workout: current) } label: { Label("View recorded workout route", systemImage: "map") }
+        }
         if !current.heartRateSamples.isEmpty { heartRateSection }
         if !current.splits.isEmpty { splitSection }
         Section("Quick review") {

@@ -85,8 +85,7 @@ struct RoburRootView: View {
   }
   private var tabs: some View {
     TabView(selection: $selectedTab) {
-      TodayOverviewView().tabItem { Label("Today", systemImage: "waveform.path.ecg") }.tag(0)
-      AnalyticsExplorerView().tabItem { Label("Progress", systemImage: "chart.xyaxis.line") }.tag(1)
+      TodayOverviewView().tabItem { Label("Analyze", systemImage: "chart.xyaxis.line") }.tag(0)
       TrainingPlannerView().tabItem { Label("Train", systemImage: "calendar") }.tag(2)
       NavigationStack { HealthSyncSettingsView() }.tabItem { Label("Account", systemImage: "person.crop.circle") }.tag(3)
     }
@@ -153,7 +152,7 @@ struct RoburRootView: View {
     healthObservers
     .onOpenURL { url in
       if url.host == "today" { selectedTab = 0 }
-      else if url.host == "progress" { selectedTab = 1 }
+      else if url.host == "progress" { selectedTab = 0 }
       else if url.host == "workouts" || url.host == "train" || url.host == "muscles" || (url.host == "plan" && url.path.isEmpty) { selectedTab = 2 }
       else if TrainingPlannerStore.shared.open(url: url) { selectedTab = 2 }
     }

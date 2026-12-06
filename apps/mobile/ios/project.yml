@@ -53,6 +53,7 @@ targets:
     deploymentTarget: "10.0"
     sources:
       - path: Sources/RoburWatchApp
+      - path: Sources/RoburWidgets/WidgetHealthReader.swift
       - path: Sources/RoburShared
       - path: Resources
     settings:
@@ -70,6 +71,7 @@ targets:
       - sdk: WidgetKit.framework
       - sdk: HealthKit.framework
       - sdk: AppIntents.framework
+      - sdk: Security.framework
       - sdk: WatchConnectivity.framework
       - target: Robur Watch Widgets
         embed: true
@@ -87,6 +89,8 @@ targets:
       - path: Sources/RoburShared/RecoveryInsights.swift
       - path: Sources/RoburShared/HealthInsights.swift
       - path: Sources/RoburShared/WidgetHealthSummary.swift
+      - path: Sources/RoburShared/WidgetAnalyticsControls.swift
+      - path: Sources/RoburShared/WidgetAnalyticsChart.swift
       - path: Sources/RoburShared/MuscleAnatomy.swift
       - path: Sources/RoburShared/MuscleBodyMap.swift
       - path: Sources/RoburShared/WidgetOverviewStore.swift
@@ -111,6 +115,7 @@ targets:
       - sdk: SwiftUI.framework
       - sdk: HealthKit.framework
       - sdk: Security.framework
+      - sdk: AppIntents.framework
   Robur Watch Widgets:
     type: app-extension
     platform: watchOS
@@ -127,6 +132,8 @@ targets:
       - path: Sources/RoburShared/RecoveryInsights.swift
       - path: Sources/RoburShared/HealthInsights.swift
       - path: Sources/RoburShared/WidgetHealthSummary.swift
+      - path: Sources/RoburShared/WidgetAnalyticsControls.swift
+      - path: Sources/RoburShared/WidgetAnalyticsChart.swift
       - path: Sources/RoburShared/MuscleAnatomy.swift
       - path: Sources/RoburShared/MuscleBodyMap.swift
       - path: Sources/RoburShared/WidgetOverviewStore.swift
@@ -150,6 +157,7 @@ targets:
       - sdk: SwiftUI.framework
       - sdk: HealthKit.framework
       - sdk: Security.framework
+      - sdk: AppIntents.framework
   RoburTests:
     type: bundle.unit-test
     platform: iOS

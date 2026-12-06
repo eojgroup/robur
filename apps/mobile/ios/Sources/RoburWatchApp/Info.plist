@@ -2,6 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>RoburOverviewKeychainGroup</key>
+  <string>$(AppIdentifierPrefix)com.eojgroup.robur.overview</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.eojgroup.robur.watch</string>
+      <key>CFBundleURLSchemes</key>
+      <array><string>robur</string></array>
+    </dict>
+  </array>
   <key>CFBundleDevelopmentRegion</key>
   <string>$(DEVELOPMENT_LANGUAGE)</string>
   <key>CFBundleDisplayName</key>

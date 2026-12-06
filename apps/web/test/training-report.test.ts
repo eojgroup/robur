@@ -28,7 +28,7 @@ describe("unified graph data",()=>{
   const context=trainingContextSeries(records);
   expect(context.find(s=>s.key==="enduranceMinutes")?.points[0].value).toBe(60);
   expect(context.find(s=>s.key==="strengthMinutes")?.points[0].value).toBe(30);
-  expect(context.find(s=>s.key==="muscleCore")?.points[0].value).toBe(1);
+  expect(context.find(s=>s.key==="muscleCore")?.points[0].value).toBe(30);
   expect(context.find(s=>s.key==="muscleChest")?.points).toEqual([]);
  });
 });

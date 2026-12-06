@@ -7,13 +7,15 @@ in project `robur-505508`, London (`europe-west2`). The older GKE configuration 
 
 ## Experience and data flow
 
-The native flow is **Today → Progress → Train → Account**. Today shows recovery,
-fitness, measured cardio fitness, a training spectrum, reviewed muscle exposure
-and general Health observations. Progress retains the combined timeline,
-contribution charts, original values, correlations, reports and methodology.
-Train combines the existing calendar and session workflow with direct session
-drafts from a muscle diagram. Saving and calendar export remain explicit editor
-actions. Account controls identity, devices, Health upload scope and deletion.
+The native flow is **Analyze → Train → Account**. Analyze is a bounded technical
+analysis workspace: a shared chart stays visible above or beside an inspector.
+Metric tags show original values, a crosshair selects a day, and Signals,
+Muscles, Sessions and Map switch the secondary panel. Variations compare a
+metric with its own preceding 30-day observed baseline; seven prior observations
+are required. Detailed reports and contribution/correlation tools remain
+available from the chart toolbar. Train preserves the existing calendar and
+session editor; the muscle inspector can draft a session directly. Account
+controls identity, devices, upload scope and deletion.
 
 ```text
 Apple HealthKit on iPhone / iPad
@@ -32,8 +34,9 @@ HealthKit remains the source of Apple observations. Account records supplement
 missing fields on other devices; they are not written back into HealthKit or
 re-uploaded as if newly measured on that device. Planned sessions and recorded
 workouts are different records. Checking off a plan does not manufacture a
-HealthKit workout. Muscle highlights come from saved review tags rather than
-inferred muscle activation.
+HealthKit workout. Muscle heat intensity ranks associated session minutes from saved review tags.
+A multi-tag session contributes its full duration to each tagged region; those
+values do not add up to exclusive activation time. Unknown tags remain unknown.
 
 ## Responsive import and caches
 
@@ -67,21 +70,27 @@ missing instead of becoming zero or an invented trend.
 
 ## Widgets
 
-Recovery, fitness trajectory, general Health signals and muscle exposure have
-widget views. The iOS app writes a maximum 64 KiB summary to a dedicated shared
-keychain access group. It contains dated aggregates, bounded trend points and
-muscle counts, without raw Health observations, workout notes or account
-credentials. The item uses `AfterFirstUnlockThisDeviceOnly`, with keychain
-synchronization disabled. Existing credential groups remain first in each
-app's entitlement list so adding the overview group does not move credentials.
-See [Apple's keychain sharing model](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps).
+One interactive analytics widget exposes recovery, fitness, activity and muscle
+filters, period controls and an open-app action. Large layouts support metric
+toggles. These are modes of one widget rather than five separate registrations.
+AppIntent actions change bounded, device-only preferences; they do not launch
+Health imports, change consent or upload records. Interactive Watch widgets
+require watchOS 11; watchOS 10 opens the app for filter controls.
 
-Widgets use the app's actual scores and methodology when that projection is
-available, show freshness and request a future timeline refresh. A limited,
-bounded local HealthKit fallback supports a widget before the app has produced
-its projection. Watch widgets use the Watch's available Health data; the iOS
-keychain projection is not transported to the Watch. Widget refresh timing is
-controlled by WidgetKit, not a promise of continuous background processing.
+The app writes a maximum 64 KiB summary to a dedicated shared keychain access
+group. It contains dated aggregates, bounded trend points and muscle counts and
+associated session minutes, without raw Health observations, workout notes or
+account credentials. The item uses `AfterFirstUnlockThisDeviceOnly`, with
+keychain synchronization disabled. Existing credential groups remain first in
+each app's entitlement list. See [Apple's keychain sharing model](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps).
+
+The iOS app and its widget share an iOS projection. The Watch app and Watch widget
+share a separate, physically Watch-local projection and filter preferences. They
+do not transport the iOS keychain item or connect to the account database. The
+Watch presents a compact chart, filter tags and muscle heatmap, while preserving
+workout recording and review controls. Limited, bounded local HealthKit fallback
+queries support a widget before its app produces a projection. Freshness remains
+visible; WidgetKit controls background refresh timing.
 
 ## Interpretation and Health scope
 
@@ -98,6 +107,17 @@ oxygen saturation and body measurements. Availability depends on hardware,
 recorded observations and the user's chosen permissions. This is not a claim to
 read every HealthKit type, medical record, ECG or clinical category. Additional
 categories need explicit permission, unit/aggregation semantics and UI context.
+
+## Location and workout routes
+
+The Map inspector and workout detail screen can request an existing workout's
+route from HealthKit. Authorization and route queries happen only after the
+explicit map action. Route points are validated, bounded and downsampled for
+MapKit display, with query timeouts and a small in-memory cache. They are never
+added to summary caches, widget projections or account exports. This feature
+uses Apple Maps for map tiles, does not start background location tracking and
+does not record a new route. A missing route cannot be distinguished from denied
+read access. See [Apple's route reader](https://developer.apple.com/documentation/healthkit/reading-route-data).
 
 ## Optional cross-device cloud
 

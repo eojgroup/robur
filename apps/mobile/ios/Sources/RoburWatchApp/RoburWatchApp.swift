@@ -1,6 +1,7 @@
 import SwiftUI
 import HealthKit
 import WatchKit
+import WidgetKit
 
 private enum WatchTheme {
   static let orange = MetricColors.color("endurance", scheme: .dark)
@@ -37,6 +38,10 @@ struct RoburWatchRootView: View {
   @State private var reviewWorkout: WorkoutRecord?
   @State private var confirmDiscard = false
   @State private var confirmFinish = false
+  @State private var analytics: WidgetHealthSummary?
+  @State private var analyticsSettings = WidgetAnalyticsSettings()
+  @State private var loadingAnalytics = false
+  @State private var analyticsRefreshedAt: Date?
 
   private var isActive: Bool {
     recorder.phase == .preparing || recorder.phase == .running || recorder.phase == .paused || recorder.phase == .saving
@@ -44,31 +49,37 @@ struct RoburWatchRootView: View {
   private var pending: [WorkoutRecord] { history.workouts.filter { reviews.annotation(for: $0.id) == nil } }
   private var snapshot: FitnessSnapshot { healthKit.snapshot ?? RoburData.noHealthData }
 
-  var body: some View {
-    NavigationStack {
-      List {
-        if isActive { liveWorkout }
-        else {
-          if let notice = recorder.saveNotice {
-            Section("Workout saved") { Label(notice, systemImage: "checkmark.circle").font(.caption) }
-          }
-          startSection
-          if recorder.phase == .finished, let workout = recorder.lastWorkout {
-            Section("Workout saved") {
-              Label(workout.title, systemImage: workout.symbol).foregroundStyle(WatchTheme.beige)
-              Text("\(Int(workout.minutes)) min · saved to Health").font(.caption)
-              Button("Quick review") { markPrompted(workout.id); reviewWorkout = workout }
-              Button("Done") { recorder.discard() }
-            }
-          }
-          reviewSection
-          todaySection
+  var body: some View { NavigationStack { observedContent } }
+
+  private var listContent: some View {
+    List {
+      if isActive { liveWorkout }
+      else {
+        analyticsSection
+        if let notice = recorder.saveNotice {
+          Section("Workout saved") { Label(notice, systemImage: "checkmark.circle").font(.caption) }
         }
-        if let error = recorder.error { Section { Text(error).font(.caption).foregroundStyle(.red) } }
+        startSection
+        if recorder.phase == .finished, let workout = recorder.lastWorkout {
+          Section("Workout saved") {
+            Label(workout.title, systemImage: workout.symbol).foregroundStyle(WatchTheme.beige)
+            Text("\(Int(workout.minutes)) min · saved to Health").font(.caption)
+            Button("Quick review") { markPrompted(workout.id); reviewWorkout = workout }
+            Button("Done") { recorder.discard() }
+          }
+        }
+        reviewSection
+        todaySection
       }
-      .navigationTitle("Robur")
-      .listStyle(.carousel)
-      .containerBackground(WatchTheme.navy.gradient, for: .navigation)
+      if let error = recorder.error { Section { Text(error).font(.caption).foregroundStyle(.red) } }
+    }
+    .navigationTitle("Robur")
+    .listStyle(.carousel)
+    .containerBackground(WatchTheme.navy.gradient, for: .navigation)
+  }
+
+  private var presentedContent: some View {
+    listContent
       .sheet(item: $reviewWorkout) { workout in
         WatchMuscleReviewView(workout: workout).environmentObject(reviews).environmentObject(sync)
       }
@@ -78,22 +89,102 @@ struct RoburWatchRootView: View {
       .confirmationDialog("Finish and save this workout?", isPresented: $confirmFinish) {
         Button("Finish & save") { Task { await recorder.finish() } }
       }
+  }
+
+  private var observedContent: some View {
+    presentedContent
       .onChange(of: recorder.phase) { _, phase in
-        if phase == .finished, let workout = recorder.lastWorkout { markPrompted(workout.id); reviewWorkout = workout; Task { await history.refresh(force: true) } }
+        if phase == .finished, let workout = recorder.lastWorkout { markPrompted(workout.id); reviewWorkout = workout; Task { await history.refresh(force: true); await refreshAnalytics(force: true) } }
       }
       .onChange(of: history.workouts) { _, _ in promptRecentReview() }
+      .onChange(of: reviews.reviews) { _, _ in Task { await refreshAnalytics(force: true) } }
+      .onChange(of: analyticsSettings) { _, settings in
+        Task { await WidgetOverviewStore.shared.saveSettings(settings); WidgetCenter.shared.reloadTimelines(ofKind: WidgetAnalyticsSettings.widgetKind) }
+      }
       .onChange(of: scenePhase) { _, phase in
-        if phase == .active { sync.activate(); if !isActive { Task { await history.refresh() } } }
+        if phase == .active { sync.activate(); if !isActive { Task { await history.refresh(); await refreshAnalytics() } } }
       }
       .task {
         sync.activate()
+        analyticsSettings = await WidgetOverviewStore.shared.settings()
+        analytics = await WidgetOverviewStore.shared.read()
         await recorder.recoverActiveSession()
         if !isActive {
           await healthKit.refreshTodaySnapshot()
           if healthKit.authorizationRequested { await history.refresh() }
+          await refreshAnalytics()
         }
       }
-    }
+      .onOpenURL { url in
+        if url.host == "muscles" { analyticsSettings.select(.muscles) }
+      }
+  }
+
+  private func refreshAnalytics(force: Bool = false) async {
+    analyticsSettings = await WidgetOverviewStore.shared.settings()
+    guard !loadingAnalytics, !isActive, healthKit.authorizationRequested else { return }
+    if !force, let analyticsRefreshedAt, Date().timeIntervalSince(analyticsRefreshedAt) < 60 { return }
+    loadingAnalytics = true
+    defer { loadingAnalytics = false }
+    let summary = await WidgetHealthReader().read(annotations: reviews.reviews.mapValues(\.annotation))
+    if summary.hasData || analytics == nil { analytics = summary; _ = await WidgetOverviewStore.shared.save(summary) }
+    analyticsRefreshedAt = Date()
+    WidgetCenter.shared.reloadTimelines(ofKind: WidgetAnalyticsSettings.widgetKind)
+  }
+
+  private var analyticsSection: some View {
+    Section {
+      HStack {
+        Label(analyticsSettings.mode.title, systemImage: analyticsSettings.mode.symbol).font(.headline)
+        Spacer(minLength: 0)
+        Button(analyticsSettings.period.title) { analyticsSettings.period = analyticsSettings.period == .week ? .month : .week }
+          .font(.caption).buttonStyle(.bordered).controlSize(.mini)
+      }.foregroundStyle(WatchTheme.orange)
+      if let analytics {
+        if analyticsSettings.mode == .muscles {
+          if let projection = analytics.muscleTraining {
+            MuscleBodyMap(coverage: projection.exposure, compact: true,
+              period: analyticsSettings.period == .week ? .week : .month, showsLegend: false, showsRanking: false)
+              .frame(height: 180).environment(\.colorScheme, .dark)
+            Text("Tagged session minutes · \(analyticsSettings.period.title)").font(.caption2).foregroundStyle(.secondary)
+          } else { Text("Add a muscle review to a workout to build your map.").font(.caption2) }
+        } else {
+          let series = analytics.chartSeries(settings: analyticsSettings)
+          WidgetAnalyticsChart(series: series, period: analyticsSettings.period).frame(height: 86)
+          HStack(alignment: .top, spacing: 5) {
+            ForEach(series) { item in
+              VStack(alignment: .leading, spacing: 2) {
+                Text(item.signal.title).foregroundStyle(WidgetAnalyticsChart.color(item.signal))
+                Text(item.points.last.map { $0.value.formatted(.number.precision(.fractionLength(0...1))) } ?? "—").font(.headline).monospacedDigit()
+                Text(item.signal.unit).foregroundStyle(.secondary)
+              }.font(.system(size: 9)).frame(maxWidth: .infinity, alignment: .leading).lineLimit(1).minimumScaleFactor(0.6)
+            }
+          }
+          ScrollView(.horizontal) {
+            HStack(spacing: 5) {
+              ForEach(analyticsSettings.mode.availableSignals) { signal in
+                Button(signal.title) { analyticsSettings.toggle(signal) }
+                  .font(.system(size: 10)).buttonStyle(.bordered).controlSize(.mini)
+                  .tint(analyticsSettings.signals.contains(signal) ? WidgetAnalyticsChart.color(signal) : .gray)
+              }
+            }
+          }.scrollIndicators(.hidden)
+        }
+        Text(analytics.isStale(at: Date()) ? "Saved data · refresh Health to update" : "Watch Health · individual metric ranges")
+          .font(.system(size: 9)).foregroundStyle(.secondary)
+      } else {
+        Text(healthKit.authorizationRequested ? "Your approved Health readings appear here." : "Connect Health below to see your trends.").font(.caption2).foregroundStyle(.secondary)
+      }
+      ScrollView(.horizontal) {
+        HStack(spacing: 5) {
+          ForEach(WidgetAnalyticsMode.allCases) { mode in
+            Button { analyticsSettings.select(mode) } label: { Label(mode.title, systemImage: mode.symbol).font(.system(size: 10)) }
+              .buttonStyle(.bordered).controlSize(.mini).tint(analyticsSettings.mode == mode ? WatchTheme.orange : .gray)
+          }
+        }
+      }.scrollIndicators(.hidden)
+      if loadingAnalytics { ProgressView().controlSize(.mini) }
+    } header: { Text("Analytics") }
   }
 
   private func markPrompted(_ id: String) {
@@ -195,7 +286,7 @@ struct RoburWatchRootView: View {
       Label(snapshot.restingHeartRateBpm > 0 ? "\(snapshot.restingHeartRateBpm) bpm resting" : "Resting HR unavailable", systemImage: "heart.fill").foregroundStyle(MetricColors.color("restingHR", scheme: .dark))
       Text(healthKit.statusText).font(.caption2).foregroundStyle(.secondary)
       Button(healthKit.authorizationRequested ? "Refresh Health" : "Connect Health") {
-        if healthKit.authorizationRequested { Task { await healthKit.refreshTodaySnapshot(); await history.refresh() } }
+        if healthKit.authorizationRequested { Task { await healthKit.refreshTodaySnapshot(); await history.refresh(); await refreshAnalytics(force: true) } }
         else { healthKit.requestAuthorization() }
       }
     }

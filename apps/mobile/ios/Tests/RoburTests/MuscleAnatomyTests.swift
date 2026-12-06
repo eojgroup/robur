@@ -24,10 +24,52 @@ final class MuscleAnatomyTests: XCTestCase {
     XCTAssertEqual(result.taggedSessions, 2)
     let back = result.exposure.first { $0.group == .back }!
     XCTAssertEqual(back.sessions7, 1)
+    XCTAssertEqual(back.minutes7, 30)
+    XCTAssertEqual(back.minutes28, 30)
     XCTAssertEqual(back.lastTrained, recent.start)
     XCTAssertEqual(back.state, .recent)
     XCTAssertEqual(result.exposure.first { $0.group == .chest }?.state, .earlier)
+    XCTAssertEqual(result.exposure.first { $0.group == .chest }?.minutes7, 0)
+    XCTAssertEqual(result.exposure.first { $0.group == .chest }?.minutes28, 30)
     XCTAssertEqual(result.exposure.first { $0.group == .quads }?.state, .noRecentTags)
+  }
+  func testHeatmapUsesAssociatedSessionTimeWithoutSplittingMultipleTags() {
+    let sessions = [workout("a", daysAgo: 1), workout("b", daysAgo: 3), workout("c", daysAgo: 12)]
+    let annotations = ["a": WorkoutAnnotation(muscles: [.back, .arms]), "b": WorkoutAnnotation(muscles: [.back]), "c": WorkoutAnnotation(muscles: [.chest])]
+    let projection = MuscleTrainingProjection.make(workouts: sessions + [sessions[0]], annotations: annotations, now: now, calendar: calendar)
+    let month = MuscleHeatmapScale(coverage: projection.exposure)
+    XCTAssertEqual(month.ranked.first?.group, .back)
+    XCTAssertEqual(month.maximumMinutes, 60)
+    XCTAssertEqual(month.intensity(for: .back), 1)
+    XCTAssertEqual(month.intensity(for: .arms), 0.5)
+    XCTAssertEqual(month.intensity(for: .chest), 0.5)
+    XCTAssertEqual(month.intensity(for: .quads), 0)
+    XCTAssertEqual(projection.exposure.first { $0.group == .arms }?.minutes28, 30)
+    let week = MuscleHeatmapScale(coverage: projection.exposure, period: .week)
+    XCTAssertEqual(week.intensity(for: .chest), 0)
+    XCTAssertEqual(week.ranked.count, 2)
+  }
+  func testOldSnapshotDoesNotInventTrainingVolumeAndNewSnapshotRoundTrips() throws {
+    let old = Data(#"{"group":"Back","sessions7":2,"sessions28":4,"hasReviewedHistory":true}"#.utf8)
+    let exposure = try JSONDecoder().decode(MuscleExposure.self, from: old)
+    XCTAssertEqual(exposure.sessions28, 4)
+    XCTAssertNil(exposure.minutes(in: .month))
+    XCTAssertNil(MuscleHeatmapScale(coverage: [exposure]).intensity(for: .back))
+    let current = MuscleTrainingProjection.make(workouts: [workout("a", daysAgo: 1)],
+      annotations: ["a": WorkoutAnnotation(muscles: [.chest])], now: now, calendar: calendar)
+    XCTAssertEqual(try JSONDecoder().decode(MuscleTrainingProjection.self, from: JSONEncoder().encode(current)), current)
+    let unknown = MuscleHeatmapScale(coverage: MuscleTrainingProjection.make(workouts: [], annotations: [:], now: now).exposure)
+    XCTAssertNil(unknown.intensity(for: .back))
+    XCTAssertTrue(unknown.ranked.isEmpty)
+  }
+  func testInvalidAndIncompleteSessionsDoNotAddHeatmapMinutes() {
+    let valid = workout("a", daysAgo: 1)
+    let invalid = WorkoutRecord(id: "bad", start: valid.start, end: valid.start.addingTimeInterval(-1), title: "Invalid", symbol: "dumbbell",
+      minutes: 300, distanceKm: nil, energyKcal: nil, averageHeartRate: nil, source: "Fixture")
+    let projection = MuscleTrainingProjection.make(workouts: [valid, invalid, workout("future", daysAgo: -1)],
+      annotations: ["a": WorkoutAnnotation(muscles: [.back]), "bad": WorkoutAnnotation(muscles: [.back]), "future": WorkoutAnnotation(muscles: [.back])], now: now, calendar: calendar)
+    XCTAssertEqual(projection.exposure.first { $0.group == .back }?.minutes28, 30)
+    XCTAssertEqual(projection.recordedSessions, 1)
   }
   func testFocusSuggestionsRespectExpectedMusclesAndReviewCoverage() {
     let sessions = [workout("a", daysAgo: 2), workout("b", daysAgo: 4), workout("c", daysAgo: 10)]

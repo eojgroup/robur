@@ -1,26 +1,36 @@
 import { useId } from "react";
 import type { MuscleExposure, MuscleName } from "./overview";
 
-// Deliberately schematic, paired muscle regions rather than a diagnostic anatomy atlas.
-const regions:{key:MuscleName;front?:string;back?:string}[]=[
- {key:"Chest",front:"M75 86 Q92 79 98 93 L98 115 Q83 123 69 110 Z M102 93 Q108 79 125 86 L131 110 Q117 123 102 115 Z"},
- {key:"Shoulders",front:"M67 82 Q55 85 51 105 L65 111 L73 89 Z M133 82 Q145 85 149 105 L135 111 L127 89 Z",back:"M67 82 Q55 85 51 105 L65 111 L73 89 Z M133 82 Q145 85 149 105 L135 111 L127 89 Z"},
- {key:"Arms",front:"M51 112 L64 118 L58 155 L46 153 Z M136 118 L149 112 L154 153 L142 155 Z",back:"M51 112 L64 118 L58 155 L46 153 Z M136 118 L149 112 L154 153 L142 155 Z"},
- {key:"Core",front:"M78 126 L97 121 L97 185 L82 192 L70 153 Z M103 121 L122 126 L130 153 L118 192 L103 185 Z"},
- {key:"Quads",front:"M72 213 L96 210 L94 274 L77 285 L66 241 Z M104 210 L128 213 L134 241 L123 285 L106 274 Z"},
- {key:"Back",back:"M75 88 L98 98 L98 182 L81 192 L69 145 Z M102 98 L125 88 L131 145 L119 192 L102 182 Z"},
- {key:"Glutes",back:"M80 196 L98 190 L98 225 L72 232 L69 214 Z M102 190 L120 196 L131 214 L128 232 L102 225 Z"},
- {key:"Hamstrings",back:"M71 239 L96 231 L93 278 L77 288 L67 260 Z M104 231 L129 239 L133 260 L123 288 L107 278 Z"},
- {key:"Calves",front:"M76 299 L92 292 L89 337 L79 345 L72 326 Z M108 292 L124 299 L128 326 L121 345 L111 337 Z",back:"M76 299 L92 292 L89 337 L79 345 L72 326 Z M108 292 L124 299 L128 326 L121 345 L111 337 Z"}
+// Paired, schematic muscle bundles. Review tags identify regions, not activation.
+// Each left-side outline is mirrored; separate heads and fibre curves stay clipped
+// to the region so volume can be read without implying individual muscle data.
+const regions:{key:MuscleName;front?:string;back?:string;fibres:"fan"|"long"|"slant"}[]=[
+ {key:"Chest",fibres:"fan",front:"M75 86 C82 82 91 84 97 91 C98 98 97 109 96 116 C88 120 77 117 69 109 C68 100 70 91 75 86 Z"},
+ {key:"Shoulders",fibres:"slant",front:"M67 81 C60 81 54 87 51 97 C49 103 50 109 55 112 C62 111 66 105 68 98 C70 91 72 86 67 81 Z",back:"M68 81 C58 82 52 89 50 99 C49 106 51 111 56 113 C64 111 67 104 68 96 C69 90 72 84 68 81 Z"},
+ {key:"Arms",fibres:"long",front:"M53 116 C48 120 47 132 46 143 C46 149 48 152 51 151 C56 148 61 136 61 125 C61 119 58 116 53 116 Z M61 122 C63 128 62 142 57 153 L53 158 C52 155 52 152 54 148 C59 139 59 131 61 122 Z",back:"M53 116 C47 120 46 134 46 146 C47 153 50 157 54 154 C59 147 63 132 61 123 C60 118 57 116 53 116 Z M50 119 C51 132 50 143 48 150 M57 120 C57 133 54 144 52 150"},
+ {key:"Core",fibres:"slant",front:"M83 124 C86 122 92 122 97 123 L97 139 C92 141 87 140 83 137 Z M84 143 C88 142 93 142 97 143 L97 157 C92 160 87 158 84 156 Z M86 161 C90 160 94 161 97 162 L97 178 C94 183 89 185 86 181 Z M73 123 C75 128 78 132 80 137 L81 154 C80 166 82 176 85 185 L80 190 C76 180 74 167 70 155 C68 144 68 133 73 123 Z"},
+ {key:"Quads",fibres:"long",front:"M72 211 C70 219 66 235 68 249 C69 263 74 278 79 284 C82 278 83 269 81 257 C77 243 79 226 80 214 Z M83 212 C79 223 79 240 83 257 C85 267 87 276 89 281 C93 271 95 253 94 239 C94 225 92 216 90 211 Z M94 242 C93 257 91 268 88 280 C91 285 94 282 96 275 C97 264 97 253 94 242 Z"},
+ {key:"Back",fibres:"slant",back:"M87 80 C92 83 95 87 98 92 L98 113 C88 109 79 101 73 94 C76 87 81 82 87 80 Z M71 103 C78 110 88 116 97 119 L97 168 C93 177 88 183 82 186 C79 173 73 158 70 144 C68 128 67 115 71 103 Z M94 127 C96 139 97 162 97 183 L92 188 C89 178 90 160 91 148 Z"},
+ {key:"Glutes",fibres:"fan",back:"M82 192 C89 188 95 190 98 198 L98 219 C94 228 83 233 73 230 C68 225 68 216 72 208 C75 201 78 196 82 192 Z"},
+ {key:"Hamstrings",fibres:"long",back:"M73 238 C69 242 68 254 71 268 C73 278 76 285 80 287 C84 276 86 259 85 240 C81 237 77 237 73 238 Z M89 236 C85 248 85 264 84 280 L89 286 C94 276 96 259 96 243 C96 238 93 235 89 236 Z"},
+ {key:"Calves",fibres:"long",front:"M77 298 C72 303 72 315 74 326 C75 335 78 342 81 344 C84 332 86 315 84 301 Z M88 295 C86 306 86 323 85 336 C89 329 92 313 92 302 C92 297 90 294 88 295 Z",back:"M79 297 C74 300 72 308 74 320 C75 329 79 336 83 339 C85 327 86 313 85 303 C84 299 82 296 79 297 Z M89 295 C86 302 86 313 86 327 L88 337 C92 327 95 312 94 303 C93 298 91 294 89 295 Z"}
 ];
-const silhouette="M86 68 L85 79 Q68 76 57 87 L48 106 L43 154 L35 186 L41 193 L52 176 L62 139 L67 165 L73 190 L66 214 L61 245 L71 289 L68 322 L75 354 L72 366 L91 366 L95 351 L95 299 L100 268 L105 299 L105 351 L109 366 L128 366 L125 354 L132 322 L129 289 L139 245 L134 214 L127 190 L133 165 L138 139 L148 176 L159 193 L165 186 L157 154 L152 106 L143 87 Q132 76 115 79 L114 68";
-
+const body="M88 68 C87 75 86 78 80 80 C68 78 57 83 52 95 C46 108 46 125 43 147 C41 160 35 177 34 186 C34 193 37 197 40 193 L48 179 C48 185 50 187 52 181 C57 168 61 151 64 135 C65 156 69 176 74 191 C69 207 64 222 63 240 C62 259 68 276 72 291 C69 305 68 316 71 330 L77 353 C76 357 72 361 73 366 L91 366 C94 359 95 349 94 337 L96 301 L100 273 L104 301 L106 337 C105 349 106 359 109 366 L127 366 C128 361 124 357 123 353 L129 330 C132 316 131 305 128 291 C132 276 138 259 137 240 C136 222 131 207 126 191 C131 176 135 156 136 135 C139 151 143 168 148 181 C150 187 152 185 152 179 L160 193 C163 197 166 193 166 186 C165 177 159 160 157 147 C154 125 154 108 148 95 C143 83 132 78 120 80 C114 78 113 75 112 68";
+function fibrePath(kind:string,index:number) {
+ if(kind==="fan")return `M98 ${88+index*2.3} Q83 ${82+index*3.2} 60 ${99+index*2.2}`;
+ if(kind==="long")return `M${58+index*3.2} 70 C${72+index*2.7} 150 ${64+index*2.3} 245 ${73+index*1.9} 350`;
+ return `M45 ${72+index*21} C64 ${65+index*21} 82 ${91+index*21} 102 ${85+index*21}`;
+}
 export function MuscleMap({muscles,selected,onSelect}:{muscles:MuscleExposure[];selected?:MuscleName;onSelect(muscle:MuscleName):void}) {
- const hatch=useId().replace(/:/g,"");
- return <div className="anatomyFigures">{(["front","back"] as const).map(side=><div className="anatomyFigure" key={side}><span>{side==="front"?"Anterior":"Posterior"}</span><svg viewBox="20 15 160 365" role="group" aria-label={`${side} muscle map, select a region for recorded training details`}>
-  <defs><pattern id={`${hatch}-${side}`} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(40)"><rect width="5" height="5" fill="var(--anatomy-empty)"/><line x1="0" x2="0" y1="0" y2="5" stroke="var(--line)" strokeWidth="1"/></pattern></defs>
-  <ellipse className="anatomyBase" cx="100" cy="45" rx="20" ry="26"/><path className="anatomyBase" d={silhouette}/>
-  <path d="M100 86 L100 188 M100 232 L100 275" className="anatomyAxis"/>
-  {regions.filter(r=>r[side]).map(region=>{const muscle=muscles.find(m=>m.key===region.key)!;return <g key={region.key} role="button" tabIndex={0} aria-pressed={selected===region.key} aria-label={`${muscle.latin}, ${muscle.recent} tagged sessions in 7 days; ${muscle.month?`${muscle.month} in 28 days`:"no reviewed exposure in 28 days"}`} onClick={()=>onSelect(region.key)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onSelect(region.key);}}}><path d={region[side]} className={`anatomyMuscle ${muscle.state} ${selected===region.key?"selected":""}`} fill={muscle.state==="unknown"?`url(#${hatch}-${side})`:undefined}/><title>{muscle.latin} · {muscle.recent} recent reviewed sessions</title></g>;})}
+ const id=useId().replace(/:/g,""),max=Math.max(1,...muscles.map(muscle=>muscle.minutes7d));
+ return <div className="anatomyFigures">{(["front","back"] as const).map(side=><div className="anatomyFigure" key={side}><span>{side==="front"?"Anterior":"Posterior"}</span><svg viewBox="24 14 152 365" role="group" aria-label={`${side} muscle map, associated reviewed session minutes in the last seven days`}>
+  <defs><pattern id={`${id}-${side}-hatch`} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(38)"><rect width="4" height="4" fill="#1C3435"/><line x1="0" x2="0" y1="0" y2="4" stroke="#64806B" strokeWidth=".5"/></pattern><radialGradient id={`${id}-${side}-skin`}><stop offset="0" stopColor="#2C3E3B"/><stop offset="1" stopColor="#152A31"/></radialGradient></defs>
+  <ellipse cx="100" cy="44" rx="18" ry="25" fill={`url(#${id}-${side}-skin)`} stroke="#6C7C68" strokeWidth=".6"/><path d={body} fill={`url(#${id}-${side}-skin)`} stroke="#78846C" strokeWidth=".7"/>
+  <path d={side==="front"?"M88 69 Q100 78 112 69 M76 81 Q89 78 98 86 M124 81 Q111 78 102 86 M100 88 L100 185 M80 193 Q100 208 120 193 M79 291 Q86 295 93 290 M107 290 Q114 295 121 291":"M100 73 L100 188 M86 77 Q83 85 78 90 M114 77 Q117 85 122 90 M72 233 Q87 238 98 225 M102 225 Q113 238 128 233"} fill="none" stroke="#93A27E" strokeWidth=".55" opacity=".65"/>
+  {regions.filter(region=>region[side]).map(region=>{const muscle=muscles.find(muscle=>muscle.key===region.key)!,volume=muscle.minutes7d/max,fill=muscle.minutes7d?`rgb(${Math.round(58+182*volume)} ${Math.round(102+60*volume)} ${Math.round(80+21*volume)})`:muscle.month?"#496653":`url(#${id}-${side}-hatch)`;return <g key={region.key} role="button" tabIndex={0} aria-pressed={selected===region.key} aria-label={`${muscle.latin}: ${Math.round(muscle.minutes7d)} associated minutes in seven days, ${muscle.recent} reviewed sessions. ${muscle.month?`${Math.round(muscle.minutes28d)} minutes in 28 days.`:"No reviewed exposure in 28 days; coverage unknown."}`} onClick={()=>onSelect(region.key)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onSelect(region.key);}}}>
+   <defs><clipPath id={`${id}-${side}-${region.key}`}><path d={region[side]}/></clipPath></defs>
+   {[false,true].map(mirrored=><g key={String(mirrored)} transform={mirrored?"translate(200 0) scale(-1 1)":undefined}><path d={region[side]} className={`anatomyMuscle ${muscle.state} ${selected===region.key?"selected":""}`} style={{fill}}/>{muscle.month>0&&<g clipPath={`url(#${id}-${side}-${region.key})`} opacity=".45" pointerEvents="none">{Array.from({length:15},(_,index)=><path key={index} d={fibrePath(region.fibres,index)} fill="none" stroke="#102A2C" strokeWidth=".5"/>)}<path d={region[side]} fill="none" stroke="#E4D6AB" strokeWidth=".45"/></g>}</g>)}<title>{`${muscle.latin}: ${Math.round(muscle.minutes7d)} associated minutes / 7d`}</title>
+  </g>;})}
+  <g fill="none" stroke="#9AA184" strokeWidth=".45" opacity=".7"><path d="M45 158 Q44 171 39 184 M49 158 Q48 168 44 178 M155 158 Q156 171 161 184 M151 158 Q152 168 156 178 M81 345 L82 357 M88 339 L87 357 M119 345 L118 357 M112 339 L113 357"/></g>
  </svg></div>)}</div>;
 }

@@ -42,7 +42,8 @@ extension HealthKitClient {
   /// Local HealthKit records win; cloud fills missing records on a second device.
   func mergeAccountHealth(_ records: [HealthSyncRecord]) {
     func number(_ data: [String: HealthSyncValue], _ key: String) -> Double? {
-      if case .number(let value) = data[key], value.isFinite { return value }; return nil
+      // This is a mathematical safety bound, not a clinical reference range.
+      if case .number(let value) = data[key], value.isFinite, value >= 0, value <= 1e12 { return value }; return nil
     }
     func string(_ data: [String: HealthSyncValue], _ key: String) -> String? {
       if case .string(let value) = data[key] { return value }; return nil
@@ -51,10 +52,15 @@ extension HealthKitClient {
     var days: [Date: DailyHealthMetrics] = [:]
     var sessions: [String: WorkoutRecord] = [:]
     for record in records {
+      guard record.observedAt.timeIntervalSince1970.isFinite else { continue }
       let d = record.data
       if record.kind == "daily" {
         let parts = (string(d, "date") ?? "").split(separator: "-").compactMap { Int($0) }
-        let sourceDay = parts.count == 3 ? calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) : nil
+        let plausible = parts.count == 3 && (1...9999).contains(parts[0]) && (1...12).contains(parts[1]) && (1...31).contains(parts[2])
+        let parsedDay = plausible ? calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) : nil
+        // Preserve the source's calendar day across time zones, while rejecting
+        // malformed date metadata that could create millennia of chart history.
+        let sourceDay = parsedDay.flatMap { abs($0.timeIntervalSince(record.observedAt)) <= 2 * 86400 ? $0 : nil }
         let date = sourceDay ?? calendar.startOfDay(for: record.observedAt)
         if days[date] == nil {
           days[date] = DailyHealthMetrics(date: date, sleepMinutes: number(d,"sleepMinutes"), steps: number(d,"steps"),
@@ -62,10 +68,12 @@ extension HealthKitClient {
             restingHR: number(d,"restingHR"), hrv: number(d,"hrv"), vo2Max: number(d,"vo2Max"), weightKg: number(d,"weightKg"),
             respiratoryRate: number(d,"respiratoryRate"), oxygenSaturation: number(d,"oxygenSaturation"), bodyFatPercent: number(d,"bodyFatPercent"), bmi: number(d,"bmi"), heightCm: number(d,"heightCm"))
         }
-      } else if record.kind == "workout", sessions[record.id] == nil, let minutes = number(d,"minutes"), minutes > 0 {
+      } else if record.kind == "workout", sessions[record.id] == nil, let minutes = number(d,"minutes"), minutes > 0, minutes <= 525600 {
         let activity = WorkoutActivity(rawValue: string(d,"activityType") ?? "other") ?? .other
+        let end = string(d,"end").flatMap { ISO8601DateFormatter().date(from: $0) } ?? record.observedAt.addingTimeInterval(minutes * 60)
+        guard end >= record.observedAt, end.timeIntervalSince(record.observedAt) <= 525600 * 60 else { continue }
         sessions[record.id] = WorkoutRecord(id: record.id, start: record.observedAt,
-          end: string(d,"end").flatMap { ISO8601DateFormatter().date(from: $0) } ?? record.observedAt.addingTimeInterval(minutes * 60), title: string(d,"title") ?? activity.title, symbol: activity.symbol,
+          end: end, title: string(d,"title") ?? activity.title, symbol: activity.symbol,
           minutes: minutes, distanceKm: number(d,"distanceKm"), energyKcal: number(d,"energyKcal"), averageHeartRate: number(d,"averageHeartRate"),
           source: "Robur account", appleEffort: number(d,"appleEffort"), activityType: activity)
       }

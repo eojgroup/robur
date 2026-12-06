@@ -1,20 +1,18 @@
 import Foundation
 import HealthKit
 
-/// Coalesce simultaneous requests from the recovery, training and cardio widgets.
+/// One cached projection serves filter changes without repeating Health queries.
 actor WidgetHealthCache {
   static let shared = WidgetHealthCache()
   private var pending: Task<WidgetHealthSummary, Never>?
   private var cached: WidgetHealthSummary?
   func read() async -> WidgetHealthSummary {
-    #if os(iOS)
-    if let shared = await WidgetOverviewStore.shared.read(), !shared.isStale(at: Date()) {
+    if let shared = await WidgetOverviewStore.shared.read() {
       // Do not retain an account-derived app snapshot in the fallback cache.
       // A sign-out clears the keychain item; the next timeline then uses only
       // approved on-device Health readings, without a 15-minute account residue.
       return shared
     }
-    #endif
     if let cached, Date().timeIntervalSince(cached.refreshedAt) >= 0,
       Date().timeIntervalSince(cached.refreshedAt) < 900 { return cached }
     if let pending { return await pending.value }
@@ -31,7 +29,7 @@ actor WidgetHealthCache {
 final class WidgetHealthReader: @unchecked Sendable {
   private let store = HKHealthStore()
 
-  func read(now: Date = Date()) async -> WidgetHealthSummary {
+  func read(now: Date = Date(), annotations: [String: WorkoutAnnotation]? = nil) async -> WidgetHealthSummary {
     guard HKHealthStore.isHealthDataAvailable() else { return WidgetHealthSummary(refreshedAt: now) }
     let start = Calendar.current.date(byAdding: .day, value: -35, to: Calendar.current.startOfDay(for: now))!
     async let hrv = quantity(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), cumulative: false, from: start, to: now)
@@ -62,9 +60,10 @@ final class WidgetHealthReader: @unchecked Sendable {
         averageHeartRate: workout.statistics(for: hrType)?.averageQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute())),
         source: "Health", activityType: WorkoutActivity.fromHealthKit(workout.workoutActivityType))
     }
-    var summary = WidgetHealthSummary.make(days: days, workouts: records, now: now)
+    let analysis = annotations.map { TrainingInsights.make(days: days, workouts: records, annotations: $0, maxHR: 190, now: now).recoveryAnalysis }
+    var summary = WidgetHealthSummary.make(days: days, workouts: records, annotations: annotations ?? [:], analysis: analysis, now: now)
     // Direct Health access cannot read the app's private workout review journal.
-    summary.muscleTraining = nil
+    if annotations == nil { summary.muscleTraining = nil }
     return summary
   }
 

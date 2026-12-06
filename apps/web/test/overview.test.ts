@@ -92,3 +92,23 @@ describe("bounded overview geometry",()=>{
     expect(plotObservations([],0)).toEqual([]);
   });
 });
+
+it("ranks reviewed muscle exposure by associated duration without allocating multi-tag sessions",()=>{
+ const data=overviewProjection([
+  record("long","2026-12-05",{activityType:"traditionalStrength",minutes:90,review:{muscles:["Chest","Back","Chest"]}},"workout"),
+  record("short1","2026-12-04",{activityType:"traditionalStrength",minutes:10,review:{muscles:["Quads"]}},"workout"),
+  record("short2","2026-12-03",{activityType:"traditionalStrength",minutes:10,review:{muscles:["Quads"]}},"workout")
+ ],now);
+ expect(data.muscles.find(muscle=>muscle.key==="Chest")).toMatchObject({recent:1,minutes7d:90,minutes28d:90});
+ expect(data.muscles.find(muscle=>muscle.key==="Back")?.minutes7d).toBe(90);
+ expect(data.muscles.find(muscle=>muscle.key==="Quads")).toMatchObject({recent:2,minutes7d:20});
+ expect(data.focus[0]?.key).toBe("Quads");
+ expect(data.weeklyMinutes).toBe(110);
+});
+
+it("retains a one-day spike in a long geometry sample",()=>{
+ const values=Array.from({length:10000},(_,index)=>({date:new Date(Date.UTC(1990,0,1+index)).toISOString().slice(0,10),value:index===8001?999:10}));
+ const plotted=plotObservations(values,180);
+ expect(plotted.length).toBeLessThanOrEqual(180);
+ expect(plotted.some(point=>point.value===999)).toBe(true);
+});

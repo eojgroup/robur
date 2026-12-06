@@ -111,10 +111,9 @@ struct TrainingPlannerView: View {
         onConnect: { Task { await store.requestCalendarAccess(); await store.loadCalendarEvents(in: week) } },
         selection: $selectedDay)
     } else if overviewMode == .mix {
-      AdaptiveCardLayout { trainingMixCard; muscleCoverageCard }
+      AdaptiveCardLayout { visualPlanningCard; trainingMixCard; muscleCoverageCard }
     } else {
       overviewCard
-      visualPlanningCard
     }
   }
   @ViewBuilder private var historyStatus: some View {

@@ -29,7 +29,7 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .strengthMinutes: return "Strength training"
     case .mobilityMinutes: return "Mobility training"
     case .sportMinutes: return "Sport training"
-    case .muscleChest, .muscleBack, .muscleShoulders, .muscleArms, .muscleCore, .muscleQuads, .muscleHamstrings, .muscleGlutes, .muscleCalves: return "\(muscle?.rawValue ?? "Muscle") sessions"
+    case .muscleChest, .muscleBack, .muscleShoulders, .muscleArms, .muscleCore, .muscleQuads, .muscleHamstrings, .muscleGlutes, .muscleCalves: return muscle?.latinName ?? "Tagged muscle time"
     case .trainingMinutes: return "Training duration"
     case .appleEffort: return "Apple effort"
     case .personalFeeling: return "Your feeling"
@@ -41,7 +41,7 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .recovery, .fitness: return "/100"
     case .acuteLoad, .chronicLoad: return "AU/day"
     case .sleep, .exercise, .stand, .trainingMinutes, .enduranceMinutes, .strengthMinutes, .mobilityMinutes, .sportMinutes: return "min"
-    case .muscleChest, .muscleBack, .muscleShoulders, .muscleArms, .muscleCore, .muscleQuads, .muscleHamstrings, .muscleGlutes, .muscleCalves: return "sessions"
+    case .muscleChest, .muscleBack, .muscleShoulders, .muscleArms, .muscleCore, .muscleQuads, .muscleHamstrings, .muscleGlutes, .muscleCalves: return "min"
     case .appleEffort, .personalFeeling: return "/10"
     case .hrv: return "ms"
     case .restingHR: return "bpm"
@@ -149,9 +149,9 @@ enum MetricAnalytics {
         }
       } else if metric.muscle != nil || metric.trainingCategory != nil {
         var seen: Set<String> = []
-        for workout in workouts where workout.end <= now && seen.insert(workout.id).inserted {
+        for workout in workouts where workout.start <= now && workout.end <= now && workout.end >= workout.start && workout.minutes.isFinite && workout.minutes > 0 && seen.insert(workout.id.uppercased()).inserted {
           if let muscle = metric.muscle, annotations[workout.id]?.muscles.contains(muscle) == true {
-            values[calendar.startOfDay(for: workout.start), default: 0] += 1
+            values[calendar.startOfDay(for: workout.start), default: 0] += workout.minutes
           } else if let category = metric.trainingCategory, workout.activityType.category == category, workout.minutes.isFinite, workout.minutes > 0 {
             values[calendar.startOfDay(for: workout.start), default: 0] += workout.minutes
           }
@@ -196,7 +196,15 @@ enum MetricAnalytics {
     let sorted = unique.values.sorted { $0.date < $1.date }
     if scale == .relative {
       let low = sorted.map(\.value).min() ?? 0, high = sorted.map(\.value).max() ?? 0
-      return sorted.map { .init(date: $0.date, value: high == low ? 50 : ($0.value - low) / (high - low) * 100, raw: $0.value, baseline: nil, observations: sorted.count) }
+      // Normalize operands before subtraction: finite extremes of opposite signs
+      // can otherwise overflow both the span and numerator into NaN geometry.
+      let magnitude = max(abs(low), abs(high), Double.leastNonzeroMagnitude)
+      let scaledLow = low / magnitude, span = high / magnitude - scaledLow
+      return sorted.compactMap { point -> AnalyticsComparedReading? in
+        let value = high == low ? 50 : (point.value / magnitude - scaledLow) / span * 100
+        guard value.isFinite else { return nil }
+        return .init(date: point.date, value: min(100, max(0, value)), raw: point.value, baseline: nil, observations: sorted.count)
+      }
     }
     var result: [AnalyticsComparedReading] = [], start = 0, sum = 0.0, squared = 0.0
     for (index, point) in sorted.enumerated() {
@@ -214,7 +222,7 @@ enum MetricAnalytics {
         else if variance > Double.ulpOfOne * max(1, baseline * baseline) * 32 { value = (point.value - baseline) / sqrt(variance) }
         else { value = abs(point.value - baseline) < 1e-9 ? 0 : nil }
       }
-      if let value, value.isFinite { result.append(.init(date: point.date, value: value, raw: point.value,
+      if let value, value.isFinite, scale == .raw || baseline.isFinite { result.append(.init(date: point.date, value: value, raw: point.value,
         baseline: scale == .raw ? nil : baseline, observations: count)) }
       sum += point.value; squared += point.value * point.value
     }

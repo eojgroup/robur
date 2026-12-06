@@ -2,6 +2,16 @@ import XCTest
 @testable import Robur
 
 final class TodayOverviewTests: XCTestCase {
+  func testSignalVariationRequiresObservedBaselineAndRejectsInvalidFutureValues() {
+    let now = Calendar.current.startOfDay(for: Date())
+    var values = (1...10).map { AnalyticsReading(date: now.addingTimeInterval(Double(-$0) * 86400), value: 100) }
+    values += [.init(date: now, value: 125), .init(date: now.addingTimeInterval(86400), value: 999), .init(date: now, value: .nan)]
+    let rows = AnalyticsSignalProjection.make(series: [.hrv: values, .cardio: [.init(date: now, value: 45)]], now: now)
+    XCTAssertEqual(rows.first { $0.metric == .hrv }?.value, 125)
+    XCTAssertEqual(rows.first { $0.metric == .hrv }?.deltaPercent ?? 0, 25, accuracy: 0.0001)
+    XCTAssertNil(rows.first { $0.metric == .cardio }?.deltaPercent)
+  }
+
   func testOverviewUsesTheSameScoresAsDetailedAnalysisAndPreservesMissingData() async throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let days = (0..<60).map { offset in

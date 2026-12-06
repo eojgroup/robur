@@ -63,6 +63,7 @@ function App() {
   const [exploring,setExploring] = useState(false);
   const [reporting,setReporting] = useState(false);
   const [exampleExploring,setExampleExploring] = useState(false);
+  const [plannerOpen,setPlannerOpen] = useState(false);
   const demonstration=useMemo(()=>exampleRecords(),[]);
   const [config, setConfig] = useState<{ googleWebClientId: string | null; appleWebClientId?: string | null; managedAccounts?:boolean; signInUrl?:string|null }>();
   const [dashboard, setDashboard] = useState<HealthDashboard>();
@@ -115,6 +116,7 @@ function App() {
     finally{setBusy(false);}
   }
   function planMuscle(muscle:MuscleName) {
+    setPlannerOpen(true);
     setPlanSeed({muscle,request:Date.now()});
     window.requestAnimationFrame(()=>document.getElementById("training-schedule")?.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth",block:"start"}));
   }
@@ -130,14 +132,14 @@ function App() {
     setBusy(true); setError(undefined);
     try { await action(); setRefresh(value => value + 1); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  function clearSession() { setShowAccount(false); setShowSettings(false); setToken(undefined); setDashboard(undefined); setEvents([]); setPlanSeed(undefined); setExploring(false); setReporting(false); setPairing(undefined); setSelectedDate(undefined); window.google?.accounts.id.disableAutoSelect(); }
+  function clearSession() { setShowAccount(false); setShowSettings(false); setToken(undefined); setDashboard(undefined); setEvents([]); setPlanSeed(undefined); setPlannerOpen(false); setExploring(false); setReporting(false); setPairing(undefined); setSelectedDate(undefined); window.google?.accounts.id.disableAutoSelect(); }
   async function signOut(){try{await request("/api/auth/logout",token,{method:"POST"});clearSession();}catch(error){setError((error as Error).message);}}
   if(connecting) return <div className="appShell"><header className="topbar"><Brand/></header><main><section className="welcome panel"><p className="eyebrow">Your Robur account</p><h1>Connect your devices.</h1><p>Sign in with the account you use on the web. Return to Robur to sync your training schedule and approved workout reviews.</p>{!token?(config?.googleWebClientId?<GoogleSignIn clientId={config.googleWebClientId} onToken={setToken}/>:<p>Loading sign-in…</p>):<button disabled={busy} onClick={()=>void act(async()=>{
     const result=await request<{code:string}>("/api/pairings",token,{method:"POST"});
     window.location.assign(`robur://account?code=${encodeURIComponent(result.code)}&state=${encodeURIComponent(connectionState!)}`);
   })}>Continue to Robur</button>}{!token && config?.appleWebClientId && <AppleSignIn clientId={config.appleWebClientId} onToken={setToken}/>}{error&&<p role="alert">{error}</p>}</section></main></div>;
   if (isPrivacy) return <PrivacyPage />;
-  return <div className="appShell">
+  return <div className={`appShell ${token||example?"workspaceShell":""}`}>
     <header className="topbar"><Brand /><div className="topbarActions"><a href="/privacy" className="quietLink"><ShieldCheck size={16} />Privacy</a>{token && <button className="iconButton" onClick={()=>void signOut()} aria-label="Sign out"><LogOut size={18} /></button>}</div></header>
     <main>
       {!token ? <><section className={example ? "welcome panel demoCompact" : "welcome panel"}><div className="eyebrow"><LockKeyhole size={16} />Private by choice</div><h1>Your health.<br /><span>Read your signals.</span></h1><p>A clear view of fitness, recovery and the training that connects them. Bring the Apple Health information you choose, follow your progress and plan your next move.</p>
@@ -145,12 +147,11 @@ function App() {
         {config?.googleWebClientId ? <GoogleSignIn clientId={config.googleWebClientId} onToken={setToken} /> : <div className="setupNotice"><strong>{config ? "Sign-in setup is pending" : "Connecting…"}</strong><p>{config ? "The deployment needs a Google web OAuth client before accounts can connect. Health uploads remain locked." : "Checking the secure connection."}</p></div>}
         {config?.appleWebClientId && <AppleSignIn clientId={config.appleWebClientId} onToken={setToken}/>}
         <button onClick={()=>setExample(value=>!value)}>{example ? "Close analytics example" : "Explore analytics with example data"}</button><div className="welcomeFacts"><span><ShieldCheck size={17} />No public health profiles</span><span><HeartPulse size={17} />Apple Health stays in your control</span><span><CloudUpload size={17} />Upload only when you choose</span></div>
-      </section>{example && <section className="panel"><p className="exampleNotice"><strong>Synthetic example — not your Health data.</strong> These generated records stay in this browser and are never uploaded.</p><OverviewDashboard records={demonstration} synthetic/><details className="deepExplorer" onToggle={event=>setExampleExploring(event.currentTarget.open)}><summary>Explore the complete signal timeline</summary>{exampleExploring&&<AnalyticsWorkspace records={demonstration} selectedDate={selectedDate} onSelect={setSelectedDate}/>}</details></section>}</> : <>
-        <section className="dashboardIntro"><div><p className="eyebrow">Your private dashboard</p><h1>Your health, connected.</h1><p>{dashboard?.lastSyncedAt ? `Last upload ${new Date(dashboard.lastSyncedAt).toLocaleString()}` : "Connect Robur to bring your approved Health history here."}</p></div><div className="actions"><label className="overviewRange">History<select value={days} onChange={e=>{setDays(e.target.value);setSelectedDate(undefined);}}><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="all">All uploaded</option></select></label><button onClick={() => void act(async () => setPairing(await request("/api/pairings", token, { method: "POST" })))} disabled={busy}><Link2 size={17} />Connect device</button><button className="iconButton" onClick={() => setRefresh(value => value+1)} aria-label="Refresh dashboard" disabled={loading}><RefreshCw size={17} className={loading ? "spinning" : ""} /></button><button onClick={() => setShowAccount(true)}>Account</button></div></section>
+      </section>{example && <section className="exampleWorkspace"><p className="exampleNotice"><strong>Synthetic example — not your Health data.</strong> Generated locally, never uploaded.</p><OverviewDashboard records={demonstration} synthetic/><details className="deepExplorer" onToggle={event=>setExampleExploring(event.currentTarget.open)}><summary>Advanced signal studies</summary>{exampleExploring&&<AnalyticsWorkspace records={demonstration} selectedDate={selectedDate} onSelect={setSelectedDate}/>}</details></section>}</> : <>
+        <section className="dashboardIntro"><div><p className="eyebrow">Your private dashboard</p><h1>Signal workspace</h1><p>{dashboard?.lastSyncedAt ? `Last upload ${new Date(dashboard.lastSyncedAt).toLocaleString()}` : "Connect Robur to bring your approved Health history here."}</p></div><div className="actions"><label className="overviewRange">History<select value={days} onChange={e=>{setDays(e.target.value);setSelectedDate(undefined);}}><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="all">All uploaded</option></select></label><button onClick={() => void act(async () => setPairing(await request("/api/pairings", token, { method: "POST" })))} disabled={busy}><Link2 size={17} />Connect device</button><button className="iconButton" onClick={() => setRefresh(value => value+1)} aria-label="Refresh dashboard" disabled={loading}><RefreshCw size={17} className={loading ? "spinning" : ""} /></button><button onClick={() => setShowAccount(true)}>Account</button></div></section>
         {loading&&<p className="refreshIndicator" role="status">Refreshing your private Health summaries… {records.length>0?"Your previous readings remain visible.":""}</p>}
-        <OverviewDashboard records={records} onPlanMuscle={planMuscle}/>
-        <TrainingRecommendations records={records}/>
-        <AccountTraining events={events} onSave={saveEvent} busy={busy} seed={planSeed}/>
+        <OverviewDashboard records={records} onPlanMuscle={planMuscle} range={days} onRangeChange={value=>{setDays(value);setSelectedDate(undefined);}}/>
+        <details className="planningDrawer" open={plannerOpen} onToggle={event=>setPlannerOpen(event.currentTarget.open)}><summary>Schedule & training guidance</summary>{plannerOpen&&<><AccountTraining events={events} onSave={saveEvent} busy={busy} seed={planSeed}/><TrainingRecommendations records={records}/></>}</details>
         <details className="deepExplorer" onToggle={event=>setExploring(event.currentTarget.open)}><summary>Explore signals, relationships & original readings</summary>{exploring&&<section className="panel chartPanel">
           <div className="panelHeading"><div><p className="eyebrow">Your shared timeline</p><h2>Your health, in one view.</h2></div>
             <div className="controls"><label>Range<select value={days} onChange={e=>{setDays(e.target.value);setSelectedDate(undefined);}}><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="all">All uploaded</option></select></label><label>Period<select value={grain} onChange={e=>setGrain(e.target.value as typeof grain)}><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option></select></label></div>
