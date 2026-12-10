@@ -25,7 +25,7 @@
 	<key>NSHealthShareUsageDescription</key>
 	<string>Robur widgets read approved sleep, heart signals, activity, workouts and cardio fitness to show current fitness and recovery.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Robur widgets display your shared Health data and do not save or change Health records.</string>
+	<string>Robur widgets add the nutrition servings you select to Apple Health, including energy, protein, carbohydrates and fat.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
