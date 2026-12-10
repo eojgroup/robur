@@ -44,5 +44,11 @@ class PlanBoundaryTests(unittest.TestCase):
             resource("google_billing_budget", {"budget_filter": [{"projects": ["projects/" + guard.NUMBER]}],
                 "amount": [{"specified_amount": [{"currency_code": "SEK", "units": "200"}]}]})]}), [])
 
+    def test_scheduled_compute_is_limited_to_the_briefing(self):
+        value = resource("google_cloud_scheduler_job", {"name":"robur-health-briefing", "schedule":"*/15 * * * *", "region":"europe-west2"})
+        self.assertEqual(guard.check({"resource_changes":[value]}), [])
+        value["change"]["after"]["schedule"] = "* * * * *"
+        self.assertTrue(guard.check({"resource_changes":[value]}))
+
 if __name__ == "__main__":
     unittest.main()

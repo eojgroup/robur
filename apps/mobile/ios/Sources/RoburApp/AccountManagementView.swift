@@ -57,6 +57,7 @@ struct AccountManagementView: View {
   @State private var status: String?
   @State private var working = false
   @State private var confirmLogout = false
+  @State private var briefingRevision = 0
   var body: some View {
     Form {
       Section("Profile") {
@@ -75,6 +76,7 @@ struct AccountManagementView: View {
           ManagedAccountSignIn(shareHealth: false, detailed: cloud.detailedSamples, reviews: cloud.workoutReviews)
         }
       }
+      DailyBriefingView().id(briefingRevision)
       Section("Connected Robur devices") {
         ForEach(sessions?.sessions ?? []) { session in
           VStack(alignment: .leading, spacing: 6) {
@@ -103,7 +105,7 @@ struct AccountManagementView: View {
   }
   private func saveProfile() async {
     working = true; error = nil; defer { working = false }
-    do { _ = try await cloud.accountRequest(path: "/api/account/profile", method: "POST", body: ["displayName": .string(profile.displayName), "timeZone": .string(profile.timeZone)]); status = "Profile saved across your devices." }
+    do { _ = try await cloud.accountRequest(path: "/api/account/profile", method: "POST", body: ["displayName": .string(profile.displayName), "timeZone": .string(profile.timeZone)]); status = "Profile saved across your devices."; briefingRevision += 1 }
     catch { self.error = error.localizedDescription }
   }
   private func revoke(_ session: RoburAccountSessions.Session) async {

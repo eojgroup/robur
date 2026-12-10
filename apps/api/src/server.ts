@@ -12,6 +12,7 @@ import { HttpError, object, parseConsent, parseSyncBatch, text } from "./health-
 import { registerManagedAccounts, type KeycloakBroker, sessionToken, assertSessionOrigin } from "./managed-auth.js";
 import { AppleIdentityVerifier } from "./apple-auth.js";
 import { parseAccountEvents } from "./account-events.js";
+import { makeBriefing } from "./briefing.js";
 
 export function createServer(config: ApiConfig, store: FitnessStore, authenticate: Authenticator = createAuthenticator(config.googleWebClientId, store), managedBroker?:KeycloakBroker): Express {
   const app = express();
@@ -53,6 +54,18 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
   const principal = (res: express.Response) => res.locals.principal as Principal;
 
   registerManagedAccounts(app,config,store,authenticate,auth,managedBroker);
+
+  app.get("/api/account/briefing",auth,async(_req,res,next)=>{try {res.json(await store.briefing(principal(res).ownerId));}catch(error){next(error);}});
+  app.post("/api/account/briefing",auth,async(req,res,next)=>{
+    try {if(!object(req.body)||typeof req.body.enabled!=="boolean")throw new HttpError(400,"Choose whether to receive the daily briefing.");res.json(await store.briefing(principal(res).ownerId,req.body.enabled));}catch(error){next(error);}
+  });
+  app.get("/api/account/briefing/preview",auth,async(_req,res,next)=>{
+    try {const owner=principal(res).ownerId;const [profile,dashboard,events]=await Promise.all([store.profile(owner),store.dashboard(owner,new Date(Date.now()-14*86400000).toISOString()),store.accountEvents(owner)]);const {subject,text}=makeBriefing(profile,dashboard,events);res.json({subject,text});}catch(error){next(error);}
+  });
+  app.get("/api/briefing/unsubscribe",(_req,res)=>{res.type("html").send('<!doctype html><html><head><title>Robur email settings</title></head><body><h1>Stop daily Robur briefings?</h1><form method="post"><button type="submit">Unsubscribe</button></form></body></html>');});
+  app.post("/api/briefing/unsubscribe",async(req,res,next)=>{
+    try {rateLimit(`unsubscribe:${req.ip}`,30);const token=text(req.query.token,"token",100);if(!/^[A-Za-z0-9_-]{43}$/.test(token))throw new HttpError(400,"Invalid unsubscribe link.");await store.unsubscribeBriefing(tokenHash(token));res.type("html").send('<!doctype html><html><head><title>Robur email settings</title></head><body><h1>Daily briefings disabled</h1><p>You can re-enable them in your Robur account.</p><a href="https://app.robur.fit">Open Robur</a></body></html>');}catch(error){next(error);}
+  });
 
   // Keep legacy Kubernetes aliases; Cloud Run reserves some *z URL paths.
   app.get(["/api/status/live", "/healthz"], (_req, res) => { res.status(200).json({ ok: true, service: "robur-api" }); });

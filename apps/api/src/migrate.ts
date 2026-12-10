@@ -33,7 +33,7 @@ try {
     const database = await client.query<{ name: string }>("select current_database() as name");
     await client.query(`grant connect on database "${database.rows[0].name.replaceAll('"', '""')}" to ${quoted}`);
     await client.query(`grant usage on schema public to ${quoted}`);
-    await client.query(`grant select,insert,update,delete on health_account,health_pairing,health_sync_device,health_record,account_event,account_identity,auth_challenge,auth_flow,account_profile to ${quoted}`);
+    await client.query(`grant select,insert,update,delete on health_account,health_pairing,health_sync_device,health_record,account_event,account_identity,auth_challenge,auth_flow,account_profile,account_briefing,briefing_delivery,briefing_unsubscribe to ${quoted}`);
     await client.query(`grant select on health_daily_aggregate to ${quoted}`);
     await client.query(`revoke all on robur_schema_migration from ${quoted}`);
     console.log("Application database role restricted to health dataset DML.");

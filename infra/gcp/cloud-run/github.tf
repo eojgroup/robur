@@ -5,7 +5,7 @@
 locals { github_deployer = "serviceAccount:terraform-github-oidc@robur-505508.iam.gserviceaccount.com" }
 
 resource "google_project_iam_member" "github_cloud_roles" {
-  for_each = toset(["roles/compute.loadBalancerAdmin", "roles/run.admin", "roles/monitoring.alertPolicyEditor", "roles/iam.roleAdmin"])
+  for_each = toset(["roles/cloudscheduler.admin", "roles/compute.loadBalancerAdmin", "roles/run.admin", "roles/monitoring.alertPolicyEditor", "roles/iam.roleAdmin"])
   project  = var.project_id
   role     = each.value
   member   = local.github_deployer

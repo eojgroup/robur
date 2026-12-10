@@ -65,6 +65,14 @@ try {
   await store.profile(owner,{displayName:"Synthetic smoke",timeZone:"UTC"});
   assert.equal((await store.profile(owner)).displayName,"Synthetic smoke");
   assert.equal((await store.profile(other)).displayName,"");
+  await store.trustedEmail(owner,"synthetic@example.invalid",true);
+  assert.equal((await store.briefing(owner,true)).enabled,true);
+  assert.equal((await store.briefing(other)).enabled,false);
+  const claims=await Promise.all([1,2].map(()=>pool.query("insert into briefing_delivery(owner_id,local_day,status) values($1,current_date,'claimed') on conflict do nothing returning owner_id",[owner])));
+  assert.equal(claims.reduce((sum,result)=>sum+(result.rowCount??0),0),1);
+  await pool.query("insert into briefing_unsubscribe(token_hash,owner_id) values($1,$2)",[tokenHash("synthetic-unsubscribe-"+owner),owner]);
+  await store.unsubscribeBriefing(tokenHash("synthetic-unsubscribe-"+owner));
+  assert.equal((await store.briefing(owner)).enabled,false);
   const managed=await store.oidcSession("synthetic-oidc:"+owner,"synthetic-sid:"+owner,"oidc-web","Synthetic managed account",owner);
   assert.equal(managed.userId,owner);
   await store.revokeOidcSession("synthetic-sid:"+owner);
@@ -76,6 +84,8 @@ try {
   assert.equal(await store.getConsent(owner), null);
   assert.deepEqual((await store.dashboard(owner, "1970-01-01T00:00:00Z")).records, []);
   assert.deepEqual(await store.accountEvents(owner),[]);
+  assert.equal((await store.briefing(owner)).email,null);
+  assert.equal((await pool.query("select count(*)::int as count from briefing_delivery where owner_id=$1",[owner])).rows[0].count,0);
   assert.equal(await store.authenticateDevice(tokenHash(appleSession.deviceToken)),null);
   console.log("PostgreSQL smoke passed: account event persistence, tombstones, Apple linking, runtime privileges, pairing, consent, idempotency, owner isolation, compact analytics and cascading deletion.");
 } finally {

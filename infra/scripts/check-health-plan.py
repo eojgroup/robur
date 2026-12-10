@@ -10,7 +10,7 @@ ALLOWED = {
     "random_password", "google_secret_manager_secret", "google_secret_manager_secret_version",
     "google_service_account", "google_project_iam_member", "google_storage_bucket",
     "google_storage_bucket_iam_member", "google_artifact_registry_repository_iam_member",
-    "google_secret_manager_secret_iam_member", "google_cloud_run_v2_service",
+    "google_secret_manager_secret_iam_member", "google_cloud_run_v2_service", "google_cloud_scheduler_job", "google_cloud_run_v2_job_iam_member",
     "google_cloud_run_v2_service_iam_member", "google_cloud_run_v2_job", "google_billing_budget",
     "google_monitoring_alert_policy", "google_project_iam_custom_role",
     "google_compute_global_address", "google_compute_region_network_endpoint_group", "google_compute_backend_service",
@@ -64,6 +64,8 @@ def check(plan):
                 errors.append(f"{address}: unexpected certificate domain")
             if kind == "google_compute_global_forwarding_rule" and after.get("port_range") not in {"443", "443-443"}:
                 errors.append(f"{address}: HTTPS frontend must expose port 443 only")
+        if kind == "google_cloud_scheduler_job" and (after.get("name") != "robur-health-briefing" or after.get("schedule") != "*/15 * * * *" or after.get("region") != "europe-west2"):
+            errors.append(f"{address}: unexpected scheduled compute")
         if kind == "google_billing_budget":
             filters = after.get("budget_filter", [{}])[0]
             amount = after.get("amount", [{}])[0].get("specified_amount", [{}])[0]

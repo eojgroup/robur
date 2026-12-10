@@ -5,12 +5,16 @@ import { type Principal, tokenHash } from "./auth.js";
 import { containsDetailedSamples, containsWorkoutReviews, HttpError } from "./health-cloud.js";
 
 import { eventWins } from "./account-events.js";
+import { verifiedAddress, type BriefingSettings } from "./briefing.js";
 const { Pool } = pg;
 interface Pairing { code: string; expiresAt: string }
 interface PairedDevice { deviceToken: string; expiresAt: string; userId: string }
 export interface AccountProfile { displayName:string; timeZone:string }
 export interface AccountSession { id:string; deviceName:string; createdAt:string; expiresAt:string; sourceDeviceId:string }
 export interface FitnessStore {
+  trustedEmail(owner:string,email:unknown,verified:unknown):Promise<void>;
+  briefing(owner:string,enabled?:boolean):Promise<BriefingSettings>;
+  unsubscribeBriefing(tokenHash:string):Promise<void>;
   saveFlow(id:string,payload:Record<string,unknown>,ttlSeconds:number):Promise<void>;
   takeFlow(id:string):Promise<Record<string,unknown>|null>;
   oidcSession(subject:string,sid:string,sourceId:string,deviceName:string,linkOwner?:string):Promise<PairedDevice>;
@@ -49,6 +53,17 @@ function compactRecord(record: HealthRecord): HealthRecord {
 
 /** Explicit local/test adapter; production startup rejects a missing database URL. */
 export class InMemoryFitnessStore implements FitnessStore {
+  private readonly briefings=new Map<string,{email:string|null;verified:boolean;enabled:boolean}>();
+  async trustedEmail(owner:string,email:unknown,verified:unknown) {
+    const address=verifiedAddress(email,verified),prior=this.briefings.get(owner);
+    this.briefings.set(owner,{email:address,verified:!!address,enabled:!!address&&prior?.email===address&&prior.enabled});
+  }
+  async briefing(owner:string,enabled?:boolean):Promise<BriefingSettings> {
+    const value=this.briefings.get(owner)??{email:null,verified:false,enabled:false};
+    if(enabled!==undefined) { if(enabled&&!value.verified)throw new HttpError(409,"Sign in with a verified Robur account email before enabling briefings.");value.enabled=enabled;this.briefings.set(owner,value); }
+    return {...value,timeZone:(await this.profile(owner)).timeZone};
+  }
+  async unsubscribeBriefing(_tokenHash:string) {} // Real unsubscribe tokens exist only in PostgreSQL delivery jobs.
   private readonly flows = new Map<string,{payload:Record<string,unknown>;expires:number}>();
   private readonly profiles = new Map<string,AccountProfile>();
   private readonly oidcIdentities = new Map<string,string>();
@@ -130,7 +145,7 @@ export class InMemoryFitnessStore implements FitnessStore {
     await this.revokeSessions(owner);
     for(const [key,value] of this.appleIdentities)if(value===owner)this.appleIdentities.delete(key);
     for(const [key,value] of this.oidcIdentities)if(value===owner)this.oidcIdentities.delete(key);
-    this.profiles.delete(owner); this.events.delete(owner); this.consents.delete(owner); this.data.delete(owner); this.lastSync.delete(owner);
+    this.briefings.delete(owner); this.profiles.delete(owner); this.events.delete(owner); this.consents.delete(owner); this.data.delete(owner); this.lastSync.delete(owner);
     for (const [key, device] of this.devices) if (device.ownerId === owner) this.devices.delete(key);
     for (const [key, pairing] of this.pairings) if (pairing.owner === owner) this.pairings.delete(key);
   }
@@ -170,6 +185,22 @@ export class PostgresFitnessStore implements FitnessStore {
   constructor(databaseUrl: string) {
     this.pool = new Pool({ connectionString: databaseUrl, max: 4, idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000, statement_timeout: 20000 });
+  }
+  async trustedEmail(owner:string,email:unknown,verified:unknown) {
+    const address=verifiedAddress(email,verified);
+    await this.pool.query(`insert into account_briefing(owner_id,email,verified) values($1,$2,$3)
+      on conflict(owner_id) do update set email=$2,verified=$3,enabled=account_briefing.enabled and account_briefing.email is not distinct from $2 and $3`,[owner,address,!!address]);
+  }
+  async briefing(owner:string,enabled?:boolean):Promise<BriefingSettings> {
+    if(enabled!==undefined) {
+      const updated=await this.pool.query("update account_briefing set enabled=$2 where owner_id=$1 and (not $2 or verified) returning owner_id",[owner,enabled]);
+      if(enabled&&!updated.rowCount)throw new HttpError(409,"Sign in with a verified Robur account email before enabling briefings.");
+    }
+    const result=await this.pool.query<{email:string|null;verified:boolean;enabled:boolean}>("select email,verified,enabled from account_briefing where owner_id=$1",[owner]);
+    return {...(result.rows[0]??{email:null,verified:false,enabled:false}),timeZone:(await this.profile(owner)).timeZone};
+  }
+  async unsubscribeBriefing(hash:string) {
+    await this.pool.query("update account_briefing set enabled=false where owner_id in (select owner_id from briefing_unsubscribe where token_hash=$1)",[hash]);
   }
   async saveFlow(id:string,payload:Record<string,unknown>,ttlSeconds:number) {
     await this.pool.query("delete from auth_flow where expires_at<now()");

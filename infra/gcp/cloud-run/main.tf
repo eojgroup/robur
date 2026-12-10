@@ -11,7 +11,7 @@ resource "google_project_service" "required" {
     "artifactregistry.googleapis.com", "billingbudgets.googleapis.com",
     "cloudbuild.googleapis.com", "iam.googleapis.com", "logging.googleapis.com",
     "monitoring.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com",
-    "compute.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com"
+    "compute.googleapis.com", "cloudscheduler.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com"
   ])
   project            = var.project_id
   service            = each.value

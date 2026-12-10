@@ -84,6 +84,24 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_TERRAFORM_SERVICE_ACCOUNT }}
           token_format: access_token
+      - name: Prepare private daily briefing SMTP settings
+        env:
+          BRIEFING_HOST: ${{ secrets.KEYCLOAK_SMTP_HOST }}
+          BRIEFING_PORT: ${{ secrets.KEYCLOAK_SMTP_PORT }}
+          BRIEFING_FROM: ${{ secrets.KEYCLOAK_SMTP_FROM }}
+          BRIEFING_USER: ${{ secrets.KEYCLOAK_SMTP_USER }}
+          BRIEFING_PASSWORD: ${{ secrets.KEYCLOAK_SMTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          smtp = {key: os.environ.get("BRIEFING_" + key.upper(), "") for key in ("host", "port", "from", "user", "password")}
+          if not all(smtp.values()):
+              raise SystemExit("Complete SMTP settings are required for daily briefings")
+          value = json.dumps(smtp, separators=(",", ":"))
+          print("::add-mask::" + value.replace("%", "%25"))
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write("TF_VAR_enable_briefing=true\nTF_VAR_briefing_smtp_json=" + value + "\n")
+          PY
       - uses: google-github-actions/setup-gcloud@v3
         with:
           project_id: robur-505508
@@ -203,6 +221,8 @@ jobs:
             [[ "$status" == "401" ]] || { echo "Health authentication boundary failed: $status" >&2; exit 1; }
           done
           echo "Deployed [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) to $origin" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify briefing SMTP without sending email
+        run: gcloud run jobs execute robur-health-briefing --project "$PROJECT_ID" --region "$REGION" --args=--verify-smtp --wait
       - name: Verify real managed account login and logout
         run: |
           set -euo pipefail

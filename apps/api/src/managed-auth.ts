@@ -109,10 +109,11 @@ export function registerManagedAccounts(app:Express,config:ApiConfig,store:Fitne
       const claims=await identity.exchange(text(req.query.code,"code",4000),flow.verifier,callback(req),flow.nonce);
       const subject=`${identity.issuer}|${claims.sub}`,sid=String(claims.sid),linkOwner=typeof flow.linkOwner==="string"?flow.linkOwner:undefined;
       if(typeof flow.challenge==="string"&&typeof flow.nativeState==="string"){
-        const handoff=random();await store.saveFlow(handoff,{kind:"handoff",subject,sid,challenge:flow.challenge,linkOwner,displayName:typeof claims.name==="string"?claims.name:claims.preferred_username},60);
+        const handoff=random();await store.saveFlow(handoff,{kind:"handoff",subject,sid,challenge:flow.challenge,linkOwner,displayName:typeof claims.name==="string"?claims.name:claims.preferred_username,email:claims.email,emailVerified:claims.email_verified},60);
         return res.redirect(303,`robur://account?handoff=${handoff}&state=${encodeURIComponent(flow.nativeState)}`);
       }
       const session=await store.oidcSession(subject,sid,"oidc-web","Robur web",linkOwner);
+      await store.trustedEmail(session.userId,claims.email,claims.email_verified);
       const profile=await store.profile(session.userId);
       const name=typeof claims.name==="string"?claims.name:claims.preferred_username;
       if(!profile.displayName&&typeof name==="string")await store.profile(session.userId,{...profile,displayName:name.slice(0,100)});
@@ -128,6 +129,7 @@ export function registerManagedAccounts(app:Express,config:ApiConfig,store:Fitne
       if(!/^[0-9a-f-]{36}$/i.test(source))throw new HttpError(400,"Invalid device identifier.");
       if(!flow||flow.kind!=="handoff"||typeof flow.subject!=="string"||typeof flow.sid!=="string"||flow.challenge!==pkceChallenge(verifier))throw new HttpError(401,"Device sign-in expired or invalid.");
       const session=await store.oidcSession(flow.subject,flow.sid,source,typeof req.body.deviceName==="string"?text(req.body.deviceName,"device name",100):"Robur Apple device",typeof flow.linkOwner==="string"?flow.linkOwner:undefined);
+      await store.trustedEmail(session.userId,flow.email,flow.emailVerified);
       const profile=await store.profile(session.userId);
       if(!profile.displayName&&typeof flow.displayName==="string")await store.profile(session.userId,{...profile,displayName:flow.displayName.slice(0,100)});
       res.status(201).json(session);

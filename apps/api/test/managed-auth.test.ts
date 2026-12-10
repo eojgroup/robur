@@ -39,6 +39,12 @@ async function fixture(){
  return {store,request,begin,callback,extractCookie,changeToken:(changes:Record<string,unknown>)=>{tokenChanges=changes;}};
 }
 describe("managed Robur accounts",()=>{
+ it("takes briefing addresses only from verified identity claims",async()=>{
+  const f=await fixture();f.changeToken({email:"athlete@example.com",email_verified:true});
+  const response=await f.callback(await f.begin()),cookie=f.extractCookie(response,"robur_session");
+  const settings=await (await f.request("/api/account/briefing",{headers:{Cookie:cookie}})).json();
+  expect(settings).toMatchObject({email:"athlete@example.com",verified:true,enabled:false});
+ });
  it("uses state, PKCE and HttpOnly sessions; protects cookie mutations and isolates profiles",async()=>{
   const f=await fixture(),flow=await f.begin();
   expect((await f.request(`/api/auth/oidc/callback?state=${flow.state}&code=valid-code`)).headers.get("location")).toBe("/?signin=failed");

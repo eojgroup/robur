@@ -76,7 +76,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [pairing, setPairing] = useState<{ code: string; expiresAt: string }>();
-  const [showAccount,setShowAccount] = useState(false);
+  const [showAccount,setShowAccount] = useState(()=>new URLSearchParams(location.search).get("account")==="briefing");
   const [showSettings, setShowSettings] = useState(false);
   const [deleteText, setDeleteText] = useState("");
   const [deleting, setDeleting] = useState(false);

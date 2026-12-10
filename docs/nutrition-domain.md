@@ -51,3 +51,25 @@ https://robur-identity-112122569407.europe-west2.run.app/realms/robur/broker/app
 The Google OAuth client must allow that same origin with the broker/google/endpoint
 path. Enable providers only with their complete settings; SMTP availability is
 verified separately from having credentials configured.
+
+## Daily briefing
+
+Account settings on web, iPhone and iPad provide a daily email opt-in and preview.
+Sign in again after deployment to capture the verified email from the signed
+identity claims. The address cannot be supplied in the preference request.
+Changing it through identity sign-in disables the previous opt-in. Save the
+account timezone before enabling delivery at 08:00 local time.
+
+Cloud Scheduler starts a bounded London job every quarter-hour. The worker
+delivers during the local 08:00 hour, accounting for DST and quarter-hour zones.
+A unique account/local-date claim prevents concurrent or repeated job executions
+from sending twice. Uncertain SMTP failures are recorded without automatic retries.
+Emails include plans, compact shared training and recovery observations, sync
+freshness, dashboard links and an unsubscribe link. Revoked Health consent excludes
+Health observations. Account data deletion cascades to email settings, delivery
+history and unsubscribe tokens. Credentials and message bodies are never logged.
+
+SMTP credentials reuse the production environment settings, transferred to a
+private Secret Manager version. Only the delivery job can read that SMTP secret.
+Deployment verifies STARTTLS authentication without sending an email. Receiving a
+message and its inbox placement still require a real opted-in delivery.
