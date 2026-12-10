@@ -5,8 +5,9 @@
 # can enter the identity-server image.
 FROM alpine:3.22.1@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1 AS apple-provider
 
-ARG APPLE_IDP_VERSION=1.17.0
-ARG APPLE_IDP_SHA512=04949c18bd2819f6134f7a8fdf446e471036241c537d451e7bf1c627d8eefb1f72374d238bf0037155e725531c587065cfabf1c3f0b7f0df86fb7138effd6bba
+# Keycloak 26.7 requires provider 1.18 or later (upstream compatibility matrix).
+ARG APPLE_IDP_VERSION=1.18.0
+ARG APPLE_IDP_SHA512=a81b51235d82fe2da945f4bdb5152fb918d4b6b1e4c9fd2aae083521fb20a35fe190ee8772331ca4b1a8fe07d51e6b5efac103c0401caa43326d487ee6e67302
 
 RUN wget -q \
       -O /tmp/apple-identity-provider.jar \
