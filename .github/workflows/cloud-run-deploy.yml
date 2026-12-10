@@ -154,7 +154,7 @@ jobs:
       - name: Prepare dedicated identity before application rollout
         run: |
           set -euo pipefail
-          terraform -chdir=infra/gcp/cloud-run plan -lock-timeout=5m -target=google_cloud_run_v2_service_iam_member.identity_web -out="$RUNNER_TEMP/identity.tfplan"
+          terraform -chdir=infra/gcp/cloud-run plan -lock-timeout=5m -target=google_cloud_run_v2_service.identity -target=google_cloud_run_v2_service_iam_member.identity_web -out="$RUNNER_TEMP/identity.tfplan"
           terraform -chdir=infra/gcp/cloud-run show -json "$RUNNER_TEMP/identity.tfplan" > "$RUNNER_TEMP/identity.json"
           python3 infra/scripts/check-health-plan.py "$RUNNER_TEMP/identity.json"
           terraform -chdir=infra/gcp/cloud-run apply -lock-timeout=5m "$RUNNER_TEMP/identity.tfplan"
