@@ -24,7 +24,7 @@ ENV KC_DB=postgres \
 COPY --from=apple-provider --chown=keycloak:keycloak \
   /tmp/apple-identity-provider.jar /opt/keycloak/providers/apple-identity-provider.jar
 
-COPY --chown=keycloak:keycloak themes/robur /opt/keycloak/themes/robur
+COPY --chown=keycloak:keycloak infra/keycloak/themes/robur /opt/keycloak/themes/robur
 
 RUN touch -m --date=@1743465600 /opt/keycloak/providers/apple-identity-provider.jar \
     && /opt/keycloak/bin/kc.sh build
