@@ -91,6 +91,7 @@ final class AppPresentationTests: XCTestCase {
       ("plan", AnyView(TrainingPlannerView(store: planner))),
       ("plan-strength", AnyView(TrainingPlanEditor(entry: planner.entries[0], store: planner))),
       ("record", AnyView(WorkoutCaptureView())),
+      ("nutrition", AnyView(NavigationStack { NutritionView() })),
       ("review", AnyView(WorkoutReviewEditor(workout: workouts[0]))),
       ("review-cardio", AnyView(WorkoutReviewEditor(workout: workouts[1]))),
       ("review-sport", AnyView(WorkoutReviewEditor(workout: workouts[3])))
