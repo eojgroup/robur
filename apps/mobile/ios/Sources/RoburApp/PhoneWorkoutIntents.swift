@@ -38,6 +38,7 @@ struct OpenRoburWorkoutIntent: AppIntent {
 
 struct RoburPhoneWorkoutShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
+    AppShortcut(intent: LogRoburNutritionIntent(), phrases: ["Log nutrition with \(.applicationName)", "Log \(\.$preset) with \(.applicationName)"], shortTitle: "Log nutrition", systemImageName: "fork.knife")
     AppShortcut(intent: OpenRoburWorkoutIntent(),
       phrases: ["Open a workout in \(.applicationName)", "Prepare a workout in \(.applicationName)"],
       shortTitle: "Open workout", systemImageName: "figure.run")

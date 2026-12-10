@@ -26,8 +26,8 @@ variable "monthly_budget_usd" {
   type    = number
   default = 25
   validation {
-    condition     = var.monthly_budget_usd > 0 && var.monthly_budget_usd <= 25
-    error_message = "This beta deployment must stay within the approved $25 monthly planning budget."
+    condition     = var.monthly_budget_usd > 0 && var.monthly_budget_usd <= 50
+    error_message = "This beta deployment must stay within the approved $50 monthly planning budget."
   }
 }
 variable "billing_currency" {

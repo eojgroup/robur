@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import type { Server } from "node:http";
 import { SignJWT } from "jose";
-import { KeycloakBroker,pkceChallenge } from "../src/managed-auth";
+import { KeycloakBroker,pkceChallenge,accountBase } from "../src/managed-auth";
 import { InMemoryFitnessStore } from "../src/db";
 import { createServer } from "../src/server";
 import { HttpError } from "../src/health-cloud";
@@ -81,4 +81,10 @@ it("binds web identity links to the initiating browser, not a shared URL",async(
  const url=new URL((await second.json()).url);
  const response=await f.request(url.pathname+url.search,{headers:{Cookie:f.extractCookie(second,"robur_link")}});
  expect(response.status).toBe(303);
+});
+
+it("uses only the explicitly allowed app hostname for domain callbacks",()=>{
+ const config={port:0,corsOrigin:"",publicBaseUrl:"https://robur-health-ydne76eqcq-nw.a.run.app"};
+ expect(accountBase({hostname:"app.robur.fit"} as any,config)).toBe("https://app.robur.fit");
+ expect(accountBase({hostname:"attacker.example"} as any,config)).toBe(config.publicBaseUrl);
 });

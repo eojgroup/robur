@@ -54,7 +54,7 @@ if not admin:
     request("POST", f"/admin/realms/master/users/{user['id']}/role-mappings/realm", [role], token)
     admin = request("POST", credential_path, {"grant_type": "client_credentials", "client_id": "robur-provisioner", "client_secret": provisioner_secret}, form=True)
 token = admin["access_token"]
-realm = {"realm": "robur", "enabled": True, "displayName": "Robur", "sslRequired": "external", "registrationAllowed": True,
+realm = {"realm": "robur", "enabled": True, "displayName": "Robur", "loginTheme": "robur", "sslRequired": "external", "registrationAllowed": True,
          "registrationEmailAsUsername": False, "loginWithEmailAllowed": True, "duplicateEmailsAllowed": False,
          "resetPasswordAllowed": False, "verifyEmail": False, "rememberMe": True, "bruteForceProtected": True,
          "failureFactor": 5, "maxFailureWaitSeconds": 900, "passwordPolicy": "length(12) and notUsername",
@@ -71,9 +71,9 @@ else:
 client = {"clientId": "robur-app", "name": "Robur web, iPhone and iPad", "enabled": True, "protocol": "openid-connect",
           "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
           "implicitFlowEnabled": False, "serviceAccountsEnabled": False,
-          "redirectUris": [origin + "/api/auth/oidc/callback"], "webOrigins": [origin],
+          "redirectUris": [origin + "/api/auth/oidc/callback", "https://app.robur.fit/api/auth/oidc/callback"], "webOrigins": [origin, "https://app.robur.fit"],
           "attributes": {"pkce.code.challenge.method": "S256", "backchannel.logout.url": origin + "/api/auth/oidc/backchannel-logout",
-                         "backchannel.logout.session.required": "true", "post.logout.redirect.uris": origin + "/*"}}
+                         "backchannel.logout.session.required": "true", "post.logout.redirect.uris": origin + "/*##https://app.robur.fit/*"}}
 clients = request("GET", "/admin/realms/robur/clients?clientId=robur-app", token=token)
 request("PUT" if clients else "POST", "/admin/realms/robur/clients" + ("/" + clients[0]["id"] if clients else ""), client, token)
 

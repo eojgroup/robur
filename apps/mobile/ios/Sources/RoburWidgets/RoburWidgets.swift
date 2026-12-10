@@ -6,6 +6,7 @@ struct RoburWidgetEntry: TimelineEntry {
   let date: Date
   let summary: WidgetHealthSummary
   var settings = WidgetAnalyticsSettings()
+  var nutrition: [NutritionPreset] = []
 }
 struct RoburHealthProvider: TimelineProvider {
   func placeholder(in context: Context) -> RoburWidgetEntry { .init(date: Date(), summary: .init(refreshedAt: Date())) }
@@ -19,7 +20,7 @@ struct RoburHealthProvider: TimelineProvider {
   private func entry() async -> RoburWidgetEntry {
     let settings = await WidgetOverviewStore.shared.settings()
     let summary = await WidgetHealthCache.shared.read()
-    return .init(date: Date(), summary: summary, settings: settings)
+    return .init(date: Date(), summary: summary, settings: settings, nutrition: NutritionStore.readPresets())
   }
 }
 
@@ -44,7 +45,7 @@ private struct RoburAnalyticsWidgetView: View {
     #endif
   }
   private var stale: Bool { entry.summary.isStale(at: entry.date) }
-  private var openURL: URL { URL(string: entry.settings.mode == .muscles ? "robur://muscles" : "robur://today")! }
+  private var openURL: URL { URL(string: entry.settings.mode == .actions ? "robur://nutrition" : entry.settings.mode == .muscles ? "robur://muscles" : "robur://today")! }
   var body: some View {
     content.foregroundStyle(beige).privacySensitive()
       .containerBackground(for: .widget) { Color(red: 0.055, green: 0.10, blue: 0.18) }
@@ -61,6 +62,7 @@ private struct RoburAnalyticsWidgetView: View {
     }
   }
   private var latestValue: String {
+    if entry.settings.mode == .actions { return "Open" }
     if entry.settings.mode == .muscles, let projection = entry.summary.muscleTraining {
       let scale = MuscleHeatmapScale(coverage: projection.exposure, period: entry.settings.period == .week ? .week : .month)
       return scale.maximumMinutes.map { "\($0.formatted(.number.precision(.fractionLength(0))))m" } ?? "—"
@@ -77,14 +79,16 @@ private struct RoburAnalyticsWidgetView: View {
         Link(destination: openURL) { Image(systemName: "arrow.up.right").font(.caption).frame(width: 18, height: 18) }.accessibilityLabel("Open Robur analytics")
       }
       graph.frame(maxHeight: .infinity)
-      if entry.settings.mode != .muscles { readings }
-      if large && entry.settings.mode != .muscles { signalFilters }
+      if entry.settings.mode != .muscles && entry.settings.mode != .actions { readings }
+      if large && entry.settings.mode != .muscles && entry.settings.mode != .actions { signalFilters }
       controls
+      if entry.settings.mode != .actions { Link("Actions ↗", destination: URL(string: "robur://nutrition")!).font(.system(size: 9)) }
       if large { Text(stale ? "Saved data · open Robur to update" : "Each metric has its own range · \(entry.settings.period.title)").font(.system(size: 9)).foregroundStyle(beige.opacity(0.6)).lineLimit(1) }
     }
   }
   @ViewBuilder private var graph: some View {
-    if entry.settings.mode == .muscles {
+    if entry.settings.mode == .actions { quickActions }
+    else if entry.settings.mode == .muscles {
       if let projection = entry.summary.muscleTraining {
         MuscleBodyMap(coverage: projection.exposure, compact: true,
           period: entry.settings.period == .week ? .week : .month, showsLegend: large, showsRanking: large)
@@ -93,6 +97,24 @@ private struct RoburAnalyticsWidgetView: View {
     } else {
       WidgetAnalyticsChart(series: series, period: entry.settings.period, now: entry.date)
         .frame(minHeight: 42, idealHeight: large ? 130 : 46)
+    }
+  }
+  @ViewBuilder private var quickActions: some View {
+    if #available(iOS 17.0, watchOS 11.0, *) {
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 5) {
+          if let preset = entry.nutrition.first {
+            Button(intent: LogRoburNutritionIntent(preset: .init(id: preset.id, name: preset.name))) { Label(preset.name, systemImage: "plus.circle") }.lineLimit(1).minimumScaleFactor(0.6)
+          }
+          Button(intent: CycleRoburNutritionIntent()) { Image(systemName: "arrow.triangle.2.circlepath") }.accessibilityLabel("Next nutrition preset")
+        }
+        HStack(spacing: 5) {
+          Link(destination: URL(string: "robur://workout")!) { Image(systemName: "figure.run") }.accessibilityLabel("Start or continue workout")
+          Link(destination: URL(string: "robur://workout?action=pause")!) { Image(systemName: "pause") }.accessibilityLabel("Pause workout")
+          Link(destination: URL(string: "robur://workout?action=resume")!) { Image(systemName: "play") }.accessibilityLabel("Resume workout")
+          Link(destination: URL(string: "robur://nutrition")!) { Image(systemName: "fork.knife") }.accessibilityLabel("All nutrition presets")
+        }
+      }.font(.system(size: 10)).buttonStyle(.bordered).tint(orange).controlSize(.mini)
     }
   }
   private var readings: some View {
@@ -139,7 +161,8 @@ private struct RoburAnalyticsWidgetView: View {
   private var rectangular: some View {
     VStack(alignment: .leading, spacing: 3) {
       HStack { Text(entry.settings.mode.title).font(.caption2.bold()); Spacer(); Text(latestValue).font(.caption.bold()) }
-      if entry.settings.mode == .muscles, let projection = entry.summary.muscleTraining {
+      if entry.settings.mode == .actions { quickActions }
+      else if entry.settings.mode == .muscles, let projection = entry.summary.muscleTraining {
         MuscleBodyMap(coverage: projection.exposure, compact: true, period: entry.settings.period == .week ? .week : .month, showsLegend: false, showsRanking: false).frame(height: 31)
       } else { WidgetAnalyticsChart(series: series, period: entry.settings.period, now: entry.date).frame(height: 16) }
       controls

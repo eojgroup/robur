@@ -4,7 +4,7 @@ import WidgetKit
 extension WidgetAnalyticsMode: AppEnum {
   static var typeDisplayRepresentation: TypeDisplayRepresentation { "Analytics view" }
   static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
-    [.recovery: "Recovery", .fitness: "Fitness", .activity: "Activity", .signals: "Health signals", .muscles: "Muscles"]
+    [.actions: "Actions", .recovery: "Recovery", .fitness: "Fitness", .activity: "Activity", .signals: "Health signals", .muscles: "Muscles"]
   }
 }
 extension WidgetAnalyticsSignal: AppEnum {

@@ -86,11 +86,14 @@ final class WorkoutReviewSync: NSObject, ObservableObject, WCSessionDelegate {
     let message = error?.localizedDescription
     Task { @MainActor in
       if let message { self.status = "Review sync unavailable: \(message). Changes remain saved locally." }
-      else { self.flush() }
+      else { self.flush(); NutritionStore.shared.pushToCompanion() }
     }
   }
 
   nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+    if userInfo.count == 2, let data = userInfo["roburNutrition"] as? Data, let stamp = userInfo["modified"] as? Double {
+      Task { @MainActor in NutritionStore.shared.receive(data, modified: stamp) }; return
+    }
     guard userInfo.count == 1 else { return }
     if let data = userInfo["roburWorkoutReviewReceipt"] as? Data,
        let receipt = try? WorkoutReviewRules.decode(data) {

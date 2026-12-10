@@ -61,6 +61,7 @@ struct ResumeRoburWorkoutIntent: ResumeWorkoutIntent {
 
 struct RoburWatchWorkoutShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
+    AppShortcut(intent: LogRoburNutritionIntent(), phrases: ["Log nutrition with \(.applicationName)", "Log \(\.$preset) with \(.applicationName)"], shortTitle: "Log nutrition", systemImageName: "fork.knife")
     AppShortcut(intent: StartRoburWorkoutIntent(),
       phrases: ["Start a workout with \(.applicationName)", "Start \(\.$workoutStyle) with \(.applicationName)"],
       shortTitle: "Start workout", systemImageName: "figure.run")

@@ -86,6 +86,7 @@ struct RoburRootView: View {
   private var tabs: some View {
     TabView(selection: $selectedTab) {
       TodayOverviewView().tabItem { Label("Analyze", systemImage: "chart.xyaxis.line") }.tag(0)
+      NavigationStack { NutritionView() }.tabItem { Label("Nutrition", systemImage: "fork.knife") }.tag(4)
       TrainingPlannerView().tabItem { Label("Train", systemImage: "calendar") }.tag(2)
       NavigationStack { HealthSyncSettingsView() }.tabItem { Label("Account", systemImage: "person.crop.circle") }.tag(3)
     }
@@ -151,7 +152,17 @@ struct RoburRootView: View {
   var body: some View {
     healthObservers
     .onOpenURL { url in
-      if url.host == "today" { selectedTab = 0 }
+      if url.host == "nutrition" {
+        if let recipe = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "recipe" })?.value,
+          recipe.utf8.count < 6000, let data = recipe.data(using: .utf8), let value = try? JSONDecoder().decode(NutritionPreset.self, from: data), value.isValid { NutritionStore.shared.incoming = value }
+        selectedTab = 4
+      }
+      else if url.host == "workout" {
+        let action = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "action" })?.value
+        Task { if action == "pause" { await recorder.pause() }; if action == "resume" { await recorder.resume() } }
+        recorder.presentationRequested = true
+      }
+      else if url.host == "today" { selectedTab = 0 }
       else if url.host == "progress" { selectedTab = 0 }
       else if url.host == "muscles" {
         UserDefaults.standard.set("Muscles", forKey: "RoburRequestedInspector"); selectedTab = 0

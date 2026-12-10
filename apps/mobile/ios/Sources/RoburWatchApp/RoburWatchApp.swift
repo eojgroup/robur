@@ -36,6 +36,7 @@ struct RoburWatchRootView: View {
   @StateObject private var history = WatchWorkoutHistory()
   @StateObject private var sync = WorkoutReviewSync.shared
   @State private var reviewWorkout: WorkoutRecord?
+  @State private var showNutrition = false
   @State private var confirmDiscard = false
   @State private var confirmFinish = false
   @State private var analytics: WidgetHealthSummary?
@@ -59,6 +60,7 @@ struct RoburWatchRootView: View {
         if let notice = recorder.saveNotice {
           Section("Workout saved") { Label(notice, systemImage: "checkmark.circle").font(.caption) }
         }
+        NavigationLink { NutritionView() } label: { Label("Nutrition", systemImage: "fork.knife") }
         startSection
         if recorder.phase == .finished, let workout = recorder.lastWorkout {
           Section("Workout saved") {
@@ -115,7 +117,15 @@ struct RoburWatchRootView: View {
           await refreshAnalytics()
         }
       }
+      .sheet(isPresented: $showNutrition) { NavigationStack { NutritionView() } }
       .onOpenURL { url in
+        if url.host == "nutrition" { showNutrition = true }
+        if url.host == "workout" {
+          let action = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "action" })?.value
+          if action == "pause" { recorder.pause() }
+          else if action == "resume" { recorder.resume() }
+          else if !isActive { Task { await recorder.start(activity: .running) } }
+        }
         if url.host == "muscles" { analyticsSettings.select(.muscles) }
       }
   }
@@ -141,7 +151,10 @@ struct RoburWatchRootView: View {
           .font(.caption).buttonStyle(.bordered).controlSize(.mini)
       }.foregroundStyle(WatchTheme.orange)
       if let analytics {
-        if analyticsSettings.mode == .muscles {
+        if analyticsSettings.mode == .actions {
+        NavigationLink("Nutrition quick add") { NutritionView() }
+        Text("Workout actions are below; widget buttons can start, pause or resume a workout.").font(.caption2)
+      } else if analyticsSettings.mode == .muscles {
           if let projection = analytics.muscleTraining {
             MuscleBodyMap(coverage: projection.exposure, compact: true,
               period: analyticsSettings.period == .week ? .week : .month, showsLegend: false, showsRanking: false)

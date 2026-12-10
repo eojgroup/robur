@@ -19,9 +19,13 @@ export function sessionToken(req:Request,config:ApiConfig):string|undefined {
   if(header!==undefined){if(!/^Bearer \S+$/.test(header))throw new HttpError(401,"Invalid session.");return header.slice(7);}
   return cookie(req,cookieName(config));
 }
+export function accountBase(req:Request,config:ApiConfig) {
+  const configured=config.publicBaseUrl??`${req.protocol}://${req.get("host")}`;
+  return configured==="https://robur-health-ydne76eqcq-nw.a.run.app" && req.hostname==="app.robur.fit" ? "https://app.robur.fit" : configured;
+}
 export function assertSessionOrigin(req:Request,config:ApiConfig) {
   if(req.header("authorization")||!cookie(req,cookieName(config))||["GET","HEAD","OPTIONS"].includes(req.method))return;
-  const origin=config.publicBaseUrl??`${req.protocol}://${req.get("host")}`;
+  const origin=accountBase(req,config);
   if(req.header("origin")!==new URL(origin).origin)throw new HttpError(403,"This action must come from your Robur account page.");
 }
 function setCookie(res:Response,config:ApiConfig,kind:string,value:string,maxAge:number) {
@@ -56,7 +60,7 @@ export class KeycloakBroker {
   }
 }
 export function registerManagedAccounts(app:Express,config:ApiConfig,store:FitnessStore,authenticate:Authenticator,auth:RequestHandler,broker=config.oidcIssuer&&config.oidcClientId?new KeycloakBroker(config.oidcIssuer,config.oidcClientId):undefined){
-  const base=(req:Request)=>config.publicBaseUrl??`${req.protocol}://${req.get("host")}`;
+  const base=(req:Request)=>accountBase(req,config);
   const callback=(req:Request)=>`${base(req)}/api/auth/oidc/callback`;
   const requireBroker=()=>{if(!broker)throw new HttpError(503,"Managed account sign-in is not configured.");return broker;};
   const owner=(res:Response)=>(res.locals.principal as {ownerId:string}).ownerId;

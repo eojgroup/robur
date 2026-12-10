@@ -5,11 +5,11 @@ struct WidgetTrendPoint: Codable, Equatable, Sendable {
   let value: Double
 }
 enum WidgetAnalyticsMode: String, Codable, CaseIterable, Identifiable, Sendable {
-  case recovery, fitness, activity, signals, muscles
+  case recovery, fitness, activity, signals, muscles, actions
   var id: String { rawValue }
   var title: String { rawValue.capitalized }
   var symbol: String {
-    switch self { case .recovery: return "heart.circle"; case .fitness: return "chart.xyaxis.line"; case .activity: return "figure.run"; case .signals: return "waveform.path.ecg"; case .muscles: return "figure.strengthtraining.traditional" }
+    switch self { case .recovery: return "heart.circle"; case .fitness: return "chart.xyaxis.line"; case .activity: return "figure.run"; case .signals: return "waveform.path.ecg"; case .actions: return "bolt.fill"; case .muscles: return "figure.strengthtraining.traditional" }
   }
   var availableSignals: [WidgetAnalyticsSignal] {
     switch self {
@@ -17,7 +17,7 @@ enum WidgetAnalyticsMode: String, Codable, CaseIterable, Identifiable, Sendable 
     case .fitness: return [.fitness, .cardio, .training, .exercise]
     case .activity: return [.training, .steps, .exercise, .energy]
     case .signals: return [.hrv, .restingHR, .sleep, .respiratoryRate, .oxygen, .weight]
-    case .muscles: return []
+    case .muscles, .actions: return []
     }
   }
 }
@@ -54,7 +54,7 @@ struct WidgetAnalyticsSettings: Codable, Equatable, Sendable {
   var mode: WidgetAnalyticsMode = .recovery
   var period: WidgetAnalyticsPeriod = .month
   var signals: [WidgetAnalyticsSignal] = [.recovery, .sleep, .hrv]
-  var isValid: Bool { signals.count <= 3 && Set(signals).count == signals.count && signals.allSatisfy { mode.availableSignals.contains($0) } && (mode == .muscles || !signals.isEmpty) }
+  var isValid: Bool { signals.count <= 3 && Set(signals).count == signals.count && signals.allSatisfy { mode.availableSignals.contains($0) } && (mode == .muscles || mode == .actions || !signals.isEmpty) }
   mutating func select(_ mode: WidgetAnalyticsMode) { self.mode = mode; signals = Array(mode.availableSignals.prefix(3)) }
   mutating func toggle(_ signal: WidgetAnalyticsSignal) {
     guard mode.availableSignals.contains(signal) else { return }

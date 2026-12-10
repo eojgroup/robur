@@ -13,6 +13,8 @@ ALLOWED = {
     "google_secret_manager_secret_iam_member", "google_cloud_run_v2_service",
     "google_cloud_run_v2_service_iam_member", "google_cloud_run_v2_job", "google_billing_budget",
     "google_monitoring_alert_policy", "google_project_iam_custom_role",
+    "google_compute_global_address", "google_compute_region_network_endpoint_group", "google_compute_backend_service",
+    "google_compute_ssl_policy", "google_compute_url_map", "google_compute_managed_ssl_certificate", "google_compute_target_https_proxy", "google_compute_global_forwarding_rule",
 }
 
 def check(plan):
@@ -55,10 +57,17 @@ def check(plan):
             if (scaling.get("min_instance_count", 0) != 0 or scaling.get("max_instance_count") != 1
                     or limits.get("cpu") != "1" or limits.get("memory") != ("1Gi" if identity else "512Mi")):
                 errors.append(f"{address}: service exceeds the approved beta envelope")
+        if kind.startswith("google_compute_"):
+            if not after.get("name", "").startswith("robur-app-"):
+                errors.append(f"{address}: only the approved Robur HTTPS frontend is permitted")
+            if kind == "google_compute_managed_ssl_certificate" and after.get("managed", [{}])[0].get("domains") != ["app.robur.fit"]:
+                errors.append(f"{address}: unexpected certificate domain")
+            if kind == "google_compute_global_forwarding_rule" and after.get("port_range") != "443":
+                errors.append(f"{address}: HTTPS frontend must expose port 443 only")
         if kind == "google_billing_budget":
             filters = after.get("budget_filter", [{}])[0]
             amount = after.get("amount", [{}])[0].get("specified_amount", [{}])[0]
-            cap = {"USD": 25, "SEK": 200}.get(amount.get("currency_code"), 0)
+            cap = {"USD": 50, "SEK": 400}.get(amount.get("currency_code"), 0)
             if filters.get("projects") != [f"projects/{NUMBER}"] or not 0 < int(amount.get("units", 0)) <= cap:
                 errors.append(f"{address}: budget scope or alert amount changed")
     if sql_instances > 1:

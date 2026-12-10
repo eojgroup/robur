@@ -43,13 +43,14 @@ class ProvisioningTests(unittest.TestCase):
     def test_existing_users_and_email_settings_survive_redeployment(self):
         calls = self.run_bootstrap(existing=True)
         realm = next(body for method, path, body in calls if method == "PUT" and path == "/admin/realms/robur")
+        self.assertEqual(realm["loginTheme"], "robur")
         self.assertNotIn("verifyEmail", realm)
         self.assertNotIn("resetPasswordAllowed", realm)
         self.assertEqual([path for method, path, _ in calls if method == "DELETE"], ["/admin/realms/master/users/temporary"])
         client = next(body for method, path, body in calls if method == "PUT" and "/clients/" in path)
         self.assertEqual(client["attributes"]["pkce.code.challenge.method"], "S256")
         self.assertFalse(client["directAccessGrantsEnabled"])
-        self.assertEqual(client["redirectUris"], ["https://robur-health-ydne76eqcq-nw.a.run.app/api/auth/oidc/callback"])
+        self.assertEqual(client["redirectUris"], ["https://robur-health-ydne76eqcq-nw.a.run.app/api/auth/oidc/callback", "https://app.robur.fit/api/auth/oidc/callback"])
 
     def test_no_incomplete_or_unconfigured_brokers_are_enabled(self):
         calls = self.run_bootstrap()
