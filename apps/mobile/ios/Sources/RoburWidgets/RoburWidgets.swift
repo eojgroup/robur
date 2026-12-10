@@ -82,7 +82,11 @@ private struct RoburAnalyticsWidgetView: View {
       if entry.settings.mode != .muscles && entry.settings.mode != .actions { readings }
       if large && entry.settings.mode != .muscles && entry.settings.mode != .actions { signalFilters }
       controls
-      if entry.settings.mode != .actions { Link("Actions ↗", destination: URL(string: "robur://nutrition")!).font(.system(size: 9)) }
+      if entry.settings.mode != .actions {
+        if #available(iOS 17.0, watchOS 11.0, *) {
+          Button(intent: SelectRoburAnalyticsMode(mode: .actions)) { Label("Actions", systemImage: "bolt.fill") }.font(.system(size: 9)).tint(orange)
+        } else { Link("Actions ↗", destination: URL(string: "robur://nutrition")!).font(.system(size: 9)) }
+      }
       if large { Text(stale ? "Saved data · open Robur to update" : "Each metric has its own range · \(entry.settings.period.title)").font(.system(size: 9)).foregroundStyle(beige.opacity(0.6)).lineLimit(1) }
     }
   }
@@ -107,6 +111,9 @@ private struct RoburAnalyticsWidgetView: View {
             Button(intent: LogRoburNutritionIntent(preset: .init(id: preset.id, name: preset.name))) { Label(preset.name, systemImage: "plus.circle") }.lineLimit(1).minimumScaleFactor(0.6)
           }
           Button(intent: CycleRoburNutritionIntent()) { Image(systemName: "arrow.triangle.2.circlepath") }.accessibilityLabel("Next nutrition preset")
+          if family == .accessoryRectangular {
+            Button(intent: CycleRoburAnalyticsMode()) { Image(systemName: "chart.xyaxis.line") }.accessibilityLabel("Return to analytics")
+          }
         }
         HStack(spacing: 5) {
           Link(destination: URL(string: "robur://workout")!) { Image(systemName: "figure.run") }.accessibilityLabel("Start or continue workout")
@@ -115,7 +122,7 @@ private struct RoburAnalyticsWidgetView: View {
           Link(destination: URL(string: "robur://nutrition")!) { Image(systemName: "fork.knife") }.accessibilityLabel("All nutrition presets")
         }
       }.font(.system(size: 10)).buttonStyle(.bordered).tint(orange).controlSize(.mini)
-    }
+    } else { Link("Open Robur actions ↗", destination: URL(string: "robur://nutrition")!) }
   }
   private var readings: some View {
     HStack(alignment: .top, spacing: 6) {
@@ -158,15 +165,15 @@ private struct RoburAnalyticsWidgetView: View {
       }.controlSize(.mini)
     }
   }
-  private var rectangular: some View {
-    VStack(alignment: .leading, spacing: 3) {
+  @ViewBuilder private var rectangular: some View {
+    if entry.settings.mode == .actions { quickActions }
+    else { VStack(alignment: .leading, spacing: 3) {
       HStack { Text(entry.settings.mode.title).font(.caption2.bold()); Spacer(); Text(latestValue).font(.caption.bold()) }
-      if entry.settings.mode == .actions { quickActions }
-      else if entry.settings.mode == .muscles, let projection = entry.summary.muscleTraining {
+      if entry.settings.mode == .muscles, let projection = entry.summary.muscleTraining {
         MuscleBodyMap(coverage: projection.exposure, compact: true, period: entry.settings.period == .week ? .week : .month, showsLegend: false, showsRanking: false).frame(height: 31)
       } else { WidgetAnalyticsChart(series: series, period: entry.settings.period, now: entry.date).frame(height: 16) }
       controls
-    }
+    } }
   }
 }
 struct RoburAnalyticsWidget: Widget {
