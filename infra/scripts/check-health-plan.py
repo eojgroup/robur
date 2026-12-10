@@ -62,7 +62,7 @@ def check(plan):
                 errors.append(f"{address}: only the approved Robur HTTPS frontend is permitted")
             if kind == "google_compute_managed_ssl_certificate" and after.get("managed", [{}])[0].get("domains") != ["app.robur.fit"]:
                 errors.append(f"{address}: unexpected certificate domain")
-            if kind == "google_compute_global_forwarding_rule" and after.get("port_range") != "443":
+            if kind == "google_compute_global_forwarding_rule" and after.get("port_range") not in {"443", "443-443"}:
                 errors.append(f"{address}: HTTPS frontend must expose port 443 only")
         if kind == "google_billing_budget":
             filters = after.get("budget_filter", [{}])[0]

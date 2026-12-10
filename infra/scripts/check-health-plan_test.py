@@ -32,6 +32,11 @@ class PlanBoundaryTests(unittest.TestCase):
         self.assertTrue(guard.check({"resource_changes":[identity]}))
         self.assertTrue(guard.check({"resource_changes":[resource("google_sql_database_instance",{}),resource("google_sql_database_instance",{})]}))
 
+    def test_normalized_https_forwarding_port(self):
+        for port in ["443", "443-443"]:
+            self.assertEqual(guard.check({"resource_changes":[resource("google_compute_global_forwarding_rule", {"name":"robur-app-https", "port_range":port})]}), [])
+        self.assertTrue(guard.check({"resource_changes":[resource("google_compute_global_forwarding_rule", {"name":"robur-app-https", "port_range":"80-443"})]}))
+
     def test_accepts_project_budget_and_unchanged_runtime_identity(self):
         self.assertEqual(guard.check({"resource_changes": [
             resource("google_service_account", {"project": guard.PROJECT}, ["no-op"]),
