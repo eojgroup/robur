@@ -11,7 +11,9 @@ import urllib.parse
 import urllib.request
 
 identity = "https://robur-identity-112122569407.europe-west2.run.app"
-origin = "https://robur-health-ydne76eqcq-nw.a.run.app"
+origin = os.environ.get("ROBUR_SMOKE_ORIGIN", "https://robur-health-ydne76eqcq-nw.a.run.app")
+if origin not in ("https://robur-health-ydne76eqcq-nw.a.run.app", "https://app.robur.fit"):
+    raise SystemExit("Refusing a non-Robur smoke origin")
 name = "release-smoke-" + secrets.token_hex(8)
 password = secrets.token_urlsafe(30)
 jar = http.cookiejar.CookieJar()

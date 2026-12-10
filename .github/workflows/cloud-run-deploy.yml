@@ -210,6 +210,7 @@ jobs:
           echo "::add-mask::$KEYCLOAK_PROVISIONER_SECRET"
           export KEYCLOAK_PROVISIONER_SECRET
           python3 infra/keycloak/smoke.py
+          ROBUR_SMOKE_ORIGIN=https://app.robur.fit python3 infra/keycloak/smoke.py
       - name: Verify real PostgreSQL using temporary synthetic records
         run: |
           gcloud run jobs create "$SMOKE_JOB" --project "$PROJECT_ID" --region "$REGION" \
