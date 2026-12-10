@@ -29,7 +29,7 @@ resource "google_secret_manager_secret" "briefing" {
 }
 resource "google_secret_manager_secret_version" "briefing" {
   count       = var.enable_briefing ? 1 : 0
-  secret      = google_secret_manager_secret.briefing.id
+  secret      = "projects/${data.google_project.current.number}/secrets/${google_secret_manager_secret.briefing.secret_id}"
   secret_data = var.briefing_smtp_json
 }
 resource "google_secret_manager_secret_iam_member" "briefing" {
