@@ -52,7 +52,17 @@ final class NutritionStore: ObservableObject {
     WidgetCenter.shared.reloadAllTimelines()
     presets = next
     UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "RoburNutritionModified")
+    refreshShortcutParameters()
     pushToCompanion()
+  }
+  private func refreshShortcutParameters() {
+    #if !ROBUR_WIDGET
+    #if os(watchOS)
+    RoburWatchWorkoutShortcuts.updateAppShortcutParameters()
+    #else
+    RoburPhoneWorkoutShortcuts.updateAppShortcutParameters()
+    #endif
+    #endif
   }
   func pushToCompanion() {
     #if !ROBUR_WIDGET
@@ -67,7 +77,7 @@ final class NutritionStore: ObservableObject {
       modified > UserDefaults.standard.double(forKey: "RoburNutritionModified"),
       let values = try? JSONDecoder().decode([NutritionPreset].self, from: data), values.count <= 32,
       values.allSatisfy(\.isValid), Set(values.map(\.id)).count == values.count else { return }
-    do { try NutritionPresetStorage.write(data); presets = values; UserDefaults.standard.set(modified, forKey: "RoburNutritionModified"); WidgetCenter.shared.reloadAllTimelines() }
+    do { try NutritionPresetStorage.write(data); presets = values; UserDefaults.standard.set(modified, forKey: "RoburNutritionModified"); refreshShortcutParameters(); WidgetCenter.shared.reloadAllTimelines() }
     catch { message = error.localizedDescription }
   }
   func authorize() async throws {

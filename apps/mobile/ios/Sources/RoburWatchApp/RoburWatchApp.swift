@@ -2,6 +2,7 @@ import SwiftUI
 import HealthKit
 import WatchKit
 import WidgetKit
+import AppIntents
 
 private enum WatchTheme {
   static let orange = MetricColors.color("endurance", scheme: .dark)
@@ -23,6 +24,7 @@ final class RoburWatchDelegate: NSObject, WKApplicationDelegate {
 @main
 struct RoburWatchApp: App {
   @WKApplicationDelegateAdaptor(RoburWatchDelegate.self) private var appDelegate
+  init() { RoburWatchWorkoutShortcuts.updateAppShortcutParameters() }
   var body: some Scene {
     WindowGroup { RoburWatchRootView().tint(WatchTheme.orange) }
   }
