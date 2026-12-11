@@ -2,6 +2,11 @@ import XCTest
 @testable import Robur
 
 final class WidgetAnalyticsSettingsTests: XCTestCase {
+  func testEveryWidgetMetricAndViewHasSiriDisplayMetadata() {
+    XCTAssertEqual(Set(WidgetAnalyticsSignal.caseDisplayRepresentations.keys), Set(WidgetAnalyticsSignal.allCases))
+    XCTAssertEqual(Set(WidgetAnalyticsMode.caseDisplayRepresentations.keys), Set(WidgetAnalyticsMode.allCases))
+  }
+
   func testFiltersStayBoundedAndKeepAtLeastOneMetric() throws {
     var settings = WidgetAnalyticsSettings()
     settings.select(.signals)

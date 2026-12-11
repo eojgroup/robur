@@ -10,7 +10,8 @@ extension WidgetAnalyticsMode: AppEnum {
 extension WidgetAnalyticsSignal: AppEnum {
   static var typeDisplayRepresentation: TypeDisplayRepresentation { "Metric" }
   static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
-    [.recovery: "Recovery", .fitness: "Fitness", .training: "Training", .sleep: "Sleep", .hrv: "HRV", .restingHR: "Resting HR",
+    [.dietaryEnergy: "Energy intake", .protein: "Protein", .carbohydrates: "Carbohydrates", .fat: "Fat",
+     .recovery: "Recovery", .fitness: "Fitness", .training: "Training", .sleep: "Sleep", .hrv: "HRV", .restingHR: "Resting HR",
      .steps: "Steps", .exercise: "Exercise", .stand: "Stand", .energy: "Energy", .cardio: "VO₂ max", .respiratoryRate: "Respiration",
      .oxygen: "Oxygen", .weight: "Body mass", .bodyFat: "Body fat", .bmi: "BMI", .height: "Height"]
   }
