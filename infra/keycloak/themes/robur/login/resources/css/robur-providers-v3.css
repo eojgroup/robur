@@ -8,7 +8,7 @@ body,.login-pf body{background:#0e192c;color:#f2e8d4;font-family:system-ui,-appl
 #social-apple:focus-visible,#social-google:focus-visible{outline:2px solid #f5a15b;outline-offset:3px}
 #social-apple:before,#social-google:before{content:"";width:42px;height:42px;border-radius:8px;background:#fff center/24px 28px no-repeat url('../img/apple.svg');grid-column:1;grid-row:1}
 #social-google:before{background-image:url('../img/google.svg');background-size:25px}
-#social-apple:after,#social-google:after{content:"↗";grid-column:3;color:#f5a15b;font-family:system-ui,sans-serif}
+#social-apple:after,#social-google:after{content:"↗";position:static;inset:auto;border:0;grid-column:3;color:#f5a15b;font-family:system-ui,sans-serif}
 #social-apple>span,#social-google>span{font:650 16px/1.3 system-ui,sans-serif;grid-column:2;grid-row:1;margin:0!important}
 #social-apple>span:before{display:none!important}
 #social-google>svg{display:none}
