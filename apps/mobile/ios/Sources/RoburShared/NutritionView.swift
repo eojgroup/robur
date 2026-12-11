@@ -1,41 +1,86 @@
 import SwiftUI
 
 struct NutritionView: View {
+  #if os(iOS)
+  @EnvironmentObject private var health: HealthKitClient
+  #endif
   @StateObject private var store = NutritionStore.shared
   @State private var draft: NutritionPreset?
   @State private var error: String?
+  @State private var watchTrends: [WidgetMetricTrend] = []
+  @State private var refreshing = false
+  @AppStorage("RoburNutritionLastPreset") private var lastPreset = ""
+  private var trends: [WidgetMetricTrend] {
+    #if os(iOS)
+    NutritionAnalytics.trends(days: health.dailyMetrics)
+    #else
+    watchTrends
+    #endif
+  }
   var body: some View {
     List {
       Section {
-        Button("Enable Apple Health nutrition writing", systemImage: "heart.text.square") {
-          Task { do { try await store.authorize() } catch { self.error = error.localizedDescription } }
-        }
-        Text("After enabling Health access, tap a preset once to log one serving. Use Siri or Shortcuts to log a saved preset. Values come from your recipe or label.").font(.caption)
+        NutritionTrendsView(trends: trends)
       }
-      Section("Quick add · one serving") {
-        ForEach(store.presets) { preset in
-          HStack {
-            Button { Task { do { try await store.log(preset) } catch { self.error = error.localizedDescription } } } label: {
-              VStack(alignment: .leading) {
-                Label(preset.name, systemImage: "plus.circle.fill")
-                Text("\(preset.kcal.formatted()) kcal · P \(preset.proteinGrams.formatted())g · C \(preset.carbohydrateGrams.formatted())g · F \(preset.fatGrams.formatted())g").font(.caption2.monospaced()).foregroundStyle(.secondary)
-                if preset.creatineGrams > 0 { Text("Creatine \(preset.creatineGrams.formatted())g · food metadata").font(.caption2) }
-              }
-            }.buttonStyle(.borderless).disabled(store.saving)
-            Spacer()
-            Button { draft = preset } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Edit \(preset.name)")
-          }
+      Section {
+        if let recent = store.presets.first(where: { $0.id.uuidString == lastPreset }) {
+          Button { log(recent) } label: { Label("Repeat \(recent.name)", systemImage: "arrow.clockwise.circle.fill") }
+            .disabled(store.saving)
         }
-        Button("New preset", systemImage: "plus") { draft = NutritionPreset() }
-      }
+        ForEach(store.presets) { preset in presetRow(preset) }
+        Button("New preset", systemImage: "plus.circle") { draft = NutritionPreset() }
+      } header: { Text("Quick add · 1 serving") }
       if let message = store.message { Section { Text(message).foregroundStyle(.green).font(.caption) } }
-      Section { Text("Creatine and ingredient details are stored as metadata on the Health food entry. Creatine has no dedicated Apple Health nutrient field. Presets are shared with your paired iPhone or Watch; each log writes a new food entry to Health.").font(.caption) }
+      Section {
+        Button("Connect nutrition", systemImage: "heart.text.square") {
+          Task { do { try await store.authorize(); await refresh() } catch { self.error = error.localizedDescription } }
+        }
+        DisclosureGroup("Health access & ingredients") {
+          Text("Tap + to log one serving. Use the menu for half or double servings. Saved presets also work with Siri, Shortcuts and the widget.").font(.caption)
+          Text("Charts show approved Health energy, protein, carbohydrate and fat entries, including other apps. Missing data stays unknown; logged days may be incomplete.").font(.caption)
+          Text("Creatine and ingredients are stored as food metadata; Health has no dedicated creatine nutrient. Presets sync with your paired iPhone or Watch.").font(.caption)
+        }
+      }
     }.navigationTitle("Nutrition")
       .modifier(NutritionSurface())
+      .task { await refresh() }
+      .refreshable { await refresh() }
       .onAppear { if let value = store.incoming { draft = value; store.incoming = nil } }
       .onChange(of: store.incoming) { _, value in if let value { draft = value; store.incoming = nil } }
       .sheet(item: $draft) { NutritionEditor(value: $0) }
       .alert("Nutrition", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("OK") { error = nil } } message: { Text(error ?? "") }
+  }
+  private func presetRow(_ preset: NutritionPreset) -> some View {
+    HStack(spacing: 8) {
+      Button { log(preset) } label: {
+        HStack {
+          Image(systemName: "plus.circle.fill").font(.title2)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(preset.name).font(.headline)
+            Text("\(preset.kcal.formatted()) kcal · P \(preset.proteinGrams.formatted()) · C \(preset.carbohydrateGrams.formatted()) · F \(preset.fatGrams.formatted()) g").font(.caption2.monospaced()).foregroundStyle(.secondary)
+            if preset.creatineGrams > 0 { Text("Cr \(preset.creatineGrams.formatted()) g").font(.caption2).foregroundStyle(.secondary) }
+          }
+        }
+      }.buttonStyle(.borderless).disabled(store.saving).accessibilityLabel("Log one serving of \(preset.name)")
+      Spacer(minLength: 0)
+      Menu {
+        Button("½ serving") { log(preset, servings: 0.5) }
+        Button("2 servings") { log(preset, servings: 2) }
+        Button("Edit preset", systemImage: "pencil") { draft = preset }
+      } label: { Image(systemName: "ellipsis.circle").padding(5) }.disabled(store.saving).accessibilityLabel("Serving options for \(preset.name)")
+    }
+  }
+  private func log(_ preset: NutritionPreset, servings: Double = 1) {
+    Task { do { try await store.log(preset, servings: servings); await refresh() } catch { self.error = error.localizedDescription } }
+  }
+  private func refresh() async {
+    guard !refreshing else { return }; refreshing = true; defer { refreshing = false }
+    #if os(iOS)
+    await health.refreshNutritionHistory()
+    #else
+    let summary = await WidgetHealthReader().read()
+    watchTrends = summary.signalTrends.filter { [.dietaryEnergy, .protein, .carbohydrates, .fat].contains($0.signal) }
+    #endif
   }
 }
 private struct NutritionEditor: View {

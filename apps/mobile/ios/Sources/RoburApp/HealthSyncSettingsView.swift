@@ -7,6 +7,7 @@ struct HealthSyncSettingsView: View {
   @EnvironmentObject private var health: HealthKitClient
   @EnvironmentObject private var journal: WorkoutJournal
   @StateObject private var cloud = CloudHealthSync.shared
+  @AppStorage("RoburNutritionCloud") private var nutritionCloud = false
   @State private var appleNonce: String?
   @State private var code = ""
   @State private var accepted = false
@@ -43,6 +44,8 @@ struct HealthSyncSettingsView: View {
         Section("Choose what can leave this device") {
           Text("Approved daily sleep, HRV (SDNN), resting heart rate, respiratory rate, oxygen saturation, steps, exercise, stand minutes, active energy, VO₂ max and body measurements; workout types, times, duration, distance, energy and effort; versioned score history and its components.")
             .font(.caption)
+          Toggle("Include daily nutrition totals", isOn: $nutritionCloud)
+          Text("Optional energy intake, protein, carbohydrate and fat totals. Off by default on each device. Turning this off stops new nutrition uploads; previously shared values remain until cloud data is deleted.").font(.caption).foregroundStyle(.secondary)
           Toggle("Include workout reviews", isOn: $reviews)
           Text("Optional muscle groups, personal ratings and notes can contain sensitive free text.")
             .font(.caption).foregroundStyle(.secondary)

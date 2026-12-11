@@ -66,7 +66,7 @@ extension HealthKitClient {
           days[date] = DailyHealthMetrics(date: date, sleepMinutes: number(d,"sleepMinutes"), steps: number(d,"steps"),
             exerciseMinutes: number(d,"exerciseMinutes"), standMinutes: number(d,"standMinutes"), activeEnergyKcal: number(d,"activeEnergyKcal"),
             restingHR: number(d,"restingHR"), hrv: number(d,"hrv"), vo2Max: number(d,"vo2Max"), weightKg: number(d,"weightKg"),
-            respiratoryRate: number(d,"respiratoryRate"), oxygenSaturation: number(d,"oxygenSaturation"), bodyFatPercent: number(d,"bodyFatPercent"), bmi: number(d,"bmi"), heightCm: number(d,"heightCm"))
+            respiratoryRate: number(d,"respiratoryRate"), oxygenSaturation: number(d,"oxygenSaturation"), bodyFatPercent: number(d,"bodyFatPercent"), bmi: number(d,"bmi"), heightCm: number(d,"heightCm"), dietaryEnergyKcal: number(d,"dietaryEnergyKcal"), proteinGrams: number(d,"proteinGrams"), carbohydrateGrams: number(d,"carbohydrateGrams"), fatGrams: number(d,"fatGrams"))
         }
       } else if record.kind == "workout", sessions[record.id] == nil, let minutes = number(d,"minutes"), minutes > 0, minutes <= 525600 {
         let activity = WorkoutActivity(rawValue: string(d,"activityType") ?? "other") ?? .other

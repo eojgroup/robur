@@ -12,6 +12,10 @@ export const metricSpecs = [
   ["daily", "exerciseMinutes", "Exercise", "min"], ["daily", "standMinutes", "Stand time", "min"],
   ["daily", "activeEnergyKcal", "Active energy", "kcal"], ["daily", "vo2Max", "VO₂ max", "mL/kg/min"],
   ["daily", "weightKg", "Weight", "kg"], ["daily", "bodyFatPercent", "Body fat", "%"],
+  ["daily", "dietaryEnergyKcal", "Energy intake", "kcal"],
+  ["daily", "proteinGrams", "Protein", "g"],
+  ["daily", "carbohydrateGrams", "Carbohydrates", "g"],
+  ["daily", "fatGrams", "Fat", "g"],
   ["daily", "bmi", "BMI", "kg/m²"], ["workout", "sessionLoad", "Workout effort load", "AU"]
 ] as const;
 

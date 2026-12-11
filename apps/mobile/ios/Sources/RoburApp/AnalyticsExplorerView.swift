@@ -183,7 +183,7 @@ struct AnalyticsExplorerView: View {
     NavigationStack {
       List {
         Section { Text("All your analytics use this timeline. Choose up to six lines so each stays readable.").font(.subheadline).foregroundStyle(.secondary) }
-        ForEach(["Recovery & fitness", "Training", "Muscle groups", "Health & activity"], id: \.self) { group in
+        ForEach(["Recovery & fitness", "Training", "Muscle groups", "Health & activity", "Nutrition"], id: \.self) { group in
           Section(group) {
             ForEach(AnalyticsMetric.allCases.filter { $0.group == group }) { metric in
               Toggle(isOn: Binding(get: { chosen.contains(metric) }, set: { enabled in

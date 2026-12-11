@@ -2,8 +2,8 @@ import MapKit
 import SwiftUI
 
 enum TrainingMapSelection {
-  static func candidates(_ workouts: [WorkoutRecord], days: Int, now: Date = Date()) -> [WorkoutRecord] {
-    let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
+  static func candidates(_ workouts: [WorkoutRecord], days: Int?, now: Date = Date()) -> [WorkoutRecord] {
+    let cutoff = days.flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) } ?? .distantPast
     var seen = Set<String>()
     return Array(workouts.filter { $0.start >= cutoff && $0.start <= now && UUID(uuidString: $0.id) != nil }
       .sorted { $0.start > $1.start }.filter { seen.insert($0.id).inserted }.prefix(24))
@@ -19,6 +19,8 @@ private struct MappedTraining: Identifiable {
 @MainActor
 struct TrainingMapOverview: View {
   let workouts: [WorkoutRecord]
+  var embedded = false
+  private let isPreview: Bool
   @Environment(\.colorScheme) private var colorScheme
   @State private var days = 30
   @State private var activity: WorkoutActivity?
@@ -28,38 +30,41 @@ struct TrainingMapOverview: View {
   @State private var unreadable = 0
   @State private var status: String?
   @State private var selectedID: String?
+  @State private var loadID = UUID()
   @State private var task: Task<Void, Never>?
   @State private var camera = MapCameraPosition.automatic
   @State private var detail: WorkoutRecord?
-  init(workouts: [WorkoutRecord], previewTracks: [String: WorkoutRouteTrack] = [:]) {
+  init(workouts: [WorkoutRecord], embedded: Bool = false, previewTracks: [String: WorkoutRouteTrack] = [:]) {
     self.workouts = workouts
+    self.embedded = embedded
+    self.isPreview = !previewTracks.isEmpty
     _routes = State(initialValue: workouts.compactMap { workout in previewTracks[workout.id].map { MappedTraining(workout: workout, track: $0) } })
   }
-  private var candidates: [WorkoutRecord] { TrainingMapSelection.candidates(workouts, days: days) }
+  private var candidates: [WorkoutRecord] { TrainingMapSelection.candidates(workouts, days: embedded ? nil : days) }
   private var visible: [MappedTraining] { routes.filter { activity == nil || $0.workout.activityType == activity } }
   private var visibleWorkouts: [WorkoutRecord] { candidates.filter { activity == nil || $0.activityType == activity } }
   private var activities: [WorkoutActivity] { Array(Set(candidates.map(\.activityType))).sorted { $0.title < $1.title } }
   private var selected: MappedTraining? { visible.first { $0.id == selectedID } }
   var body: some View {
-    layout.padding(12).background(RoburStyle.background).foregroundStyle(RoburStyle.ink).tint(RoburStyle.orange)
-      .navigationTitle("Training map").navigationBarTitleDisplayMode(.inline)
+    layout.padding(embedded ? 4 : 12).background(RoburStyle.background).foregroundStyle(RoburStyle.ink).tint(RoburStyle.orange)
       .onChange(of: days) { _, _ in routes = []; examined = 0; unreadable = 0; status = "Load routes for the selected period."; activity = nil; selectedID = nil }
+      .task(id: candidates.map(\.id).joined(separator: ",")) { if embedded && !isPreview && !candidates.isEmpty { startLoading(force: false) } }
       .onChange(of: activity) { _, _ in selectedID = nil; camera = .automatic }
       .onDisappear { task?.cancel() }
       .sheet(item: $detail) { workout in NavigationStack { WorkoutDetailView(workout: workout) } }
   }
   private var layout: some View {
     VStack(alignment: .leading, spacing: 9) {
-      header
+      if !embedded { header }
       activityFilters
       statistics
-      map.frame(minHeight: 180, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 10))
+      map.frame(minHeight: embedded ? 100 : 180, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 10))
       selectedCard
-      sessionTable
+      if !embedded { sessionTable }
       loadControls
       if let status { Text(status).font(.caption2).foregroundStyle(.secondary) }
       Text("Up to 24 recent sessions · \(unreadable) without a readable route. Colours identify training type. Routes stay on this device; map tiles use Apple Maps.")
-        .font(.system(size: 10)).foregroundStyle(.secondary)
+        .font(.system(size: embedded ? 8 : 10)).foregroundStyle(.secondary)
     }
   }
   private var header: some View {
@@ -135,7 +140,7 @@ struct TrainingMapOverview: View {
         Spacer()
         Button("Stop") { task?.cancel() }
       } else {
-        Button(routes.isEmpty ? "Load recorded routes" : "Refresh routes", systemImage: "map") { startLoading() }
+        Button(routes.isEmpty ? "Connect routes" : "Refresh", systemImage: "arrow.clockwise") { startLoading(force: true) }
           .buttonStyle(.borderedProminent).foregroundStyle(markerInk).disabled(candidates.isEmpty)
         Spacer()
         Button("Fit all", systemImage: "arrow.up.left.and.arrow.down.right") { camera = .automatic }
@@ -178,7 +183,7 @@ struct TrainingMapOverview: View {
     }.buttonStyle(.plain).accessibilityAddTraits(activity == value ? [.isSelected] : [])
   }
   private func reading(_ title: String, _ value: String) -> some View {
-    VStack(alignment: .leading, spacing: 1) { Text(title).font(.system(size: 8, design: .monospaced)).foregroundStyle(.secondary); Text(value).font(.title3.monospaced().weight(.semibold)) }
+    VStack(alignment: .leading, spacing: 1) { Text(title).font(.system(size: 8, design: .monospaced)).foregroundStyle(.secondary); Text(value).font(.system(embedded ? .caption : .title3, design: .monospaced).weight(.semibold)) }
   }
   private func color(_ type: WorkoutActivity) -> Color {
     switch type {
@@ -191,12 +196,12 @@ struct TrainingMapOverview: View {
     }
   }
   private var markerInk: Color { colorScheme == .dark ? RoburStyle.navy : RoburStyle.beige }
-  private func startLoading() {
-    let forceRefresh = !routes.isEmpty || examined > 0
+  private func startLoading(force: Bool) {
+    let forceRefresh = force
     task?.cancel(); loading = true; status = nil; routes = []; examined = 0; unreadable = 0; selectedID = nil; activity = nil
-    let items = candidates
+    let items = candidates, id = UUID(); loadID = id
     task = Task {
-      defer { loading = false; camera = .automatic }
+      defer { if loadID == id { loading = false; camera = .automatic } }
       do {
         try await WorkoutRouteReader.shared.authorize()
         let deadline = Date().addingTimeInterval(90)
@@ -210,11 +215,11 @@ struct TrainingMapOverview: View {
               routes.append(.init(workout: workout, track: .init(points: RoutePointBounds.downsample(result.points, limit: 800), truncated: result.truncated)))
             } else { unreadable += 1 }
           } catch is CancellationError { throw CancellationError() }
-          catch { unreadable += 1; status = "Some routes could not be read. You can retry without reloading other app data." }
+          catch { guard loadID == id, !Task.isCancelled else { return }; unreadable += 1; status = "Some routes could not be read. You can retry without reloading other app data." }
           examined += 1
         }
-      } catch is CancellationError { status = "Loading stopped. Already loaded routes remain available." }
-      catch { status = error.localizedDescription }
+      } catch is CancellationError { if loadID == id { status = "Loading stopped. Already loaded routes remain available." } }
+      catch { if loadID == id { status = error.localizedDescription } }
     }
   }
 }

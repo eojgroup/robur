@@ -15,7 +15,7 @@ final class AppPresentationTests: XCTestCase {
     let workouts = (0..<12).map { index -> WorkoutRecord in
       let start = Calendar.current.date(byAdding: .day, value: -(index * 3 + 1), to: now)!
       let activity = [WorkoutActivity.functionalStrength, .running, .cycling, .tennis][index % 4]
-      var record = WorkoutRecord(id: "preview-\(index)", start: start, end: start.addingTimeInterval(2700),
+      var record = WorkoutRecord(id: UUID().uuidString, start: start, end: start.addingTimeInterval(2700),
         title: activity.title, symbol: activity.symbol,
         minutes: 45, distanceKm: activity == .running ? 6.5 : nil, energyKcal: 320,
         averageHeartRate: 135, source: "Presentation test", appleEffort: Double(5 + index % 4),
@@ -33,7 +33,8 @@ final class AppPresentationTests: XCTestCase {
       let date = Calendar.current.startOfDay(for: Calendar.current.date(byAdding: .day, value: -index, to: now)!)
       return DailyHealthMetrics(date: date, sleepMinutes: 430 + Double(index % 30), steps: 7000 + Double((index * 211) % 4000),
         exerciseMinutes: 25 + Double(index % 30), standMinutes: 90 + Double(index % 20), activeEnergyKcal: 450 + Double(index % 100),
-        restingHR: 54 + Double(index % 5), hrv: 55 + Double(index % 10), vo2Max: 46 - Double(index) * 0.02, weightKg: 78 + Double(index) * 0.01)
+        restingHR: 54 + Double(index % 5), hrv: 55 + Double(index % 10), vo2Max: 46 - Double(index) * 0.02, weightKg: 78 + Double(index) * 0.01,
+        dietaryEnergyKcal: index % 6 == 0 ? nil : 2100 + Double(index % 7) * 65, proteinGrams: 110 + Double(index % 8) * 7, carbohydrateGrams: 220 + Double(index % 5) * 15, fatGrams: 65 + Double(index % 9))
     }
     let health = HealthKitClient(previewWorkouts: workouts, previewReadings: readings, defaults: defaults,
       previewDays: days, previewProfile: HealthProfile(age: 35, biologicalSex: "Male", bloodType: "A+", heightCm: 180, weightKg: 78, bodyFatPercent: 19, bmi: 24.1))
@@ -81,7 +82,7 @@ final class AppPresentationTests: XCTestCase {
     await planner.reconcile()
     await planner.loadCalendarEvents(in: Calendar.current.dateInterval(of: .weekOfYear, for: now)!)
     let mapWorkouts = workouts.prefix(4).map { workout -> WorkoutRecord in
-      var value = WorkoutRecord(id: UUID().uuidString, start: workout.start, end: workout.end, title: workout.title,
+      var value = WorkoutRecord(id: workout.id, start: workout.start, end: workout.end, title: workout.title,
         symbol: workout.symbol, minutes: workout.minutes, distanceKm: workout.distanceKm, energyKcal: nil, averageHeartRate: nil, source: "Synthetic map preview")
       value.activityType = workout.activityType
       return value
@@ -98,6 +99,7 @@ final class AppPresentationTests: XCTestCase {
       ("workouts", AnyView(NavigationStack { WorkoutHistoryView() })),
       ("today", AnyView(TodayOverviewView())),
       ("today-muscles", AnyView(TodayOverviewView(muscles: true))),
+      ("today-map", AnyView(TodayOverviewView(map: true, previewRoutes: mapTracks))),
       ("overview", AnyView(AnalyticsExplorerView())),
       ("timeline", AnyView(FitnessHistoryView())),
       ("insights", AnyView(ScrollView { HealthOverviewView().frame(maxWidth: RoburStyle.contentWidth).padding().frame(maxWidth: .infinity) }

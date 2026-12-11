@@ -31,7 +31,8 @@ enum HealthHistoryReadings {
     (.sleep, \.sleepMinutes), (.steps, \.steps), (.exercise, \.exerciseMinutes), (.stand, \.standMinutes),
     (.energy, \.activeEnergyKcal), (.restingHR, \.restingHR), (.hrv, \.hrv), (.cardio, \.vo2Max),
     (.weight, \.weightKg), (.bodyFat, \.bodyFatPercent), (.bmi, \.bmi), (.height, \.heightCm),
-    (.respiratoryRate, \.respiratoryRate), (.oxygenSaturation, \.oxygenSaturation)
+    (.respiratoryRate, \.respiratoryRate), (.oxygenSaturation, \.oxygenSaturation),
+    (.dietaryEnergy, \.dietaryEnergyKcal), (.protein, \.proteinGrams), (.carbohydrates, \.carbohydrateGrams), (.fat, \.fatGrams)
   ]
 
   /// A failed query must not erase saved values. Successful empty queries remain

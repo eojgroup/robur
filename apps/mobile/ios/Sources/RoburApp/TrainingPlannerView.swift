@@ -657,61 +657,62 @@ struct TrainingPlanEditor: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section("Session") {
-          Picker("Activity", selection: $entry.activity) {
-            ForEach(WorkoutActivity.allCases) { Text($0.title).tag($0) }
+        Section {
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 8) {
+            ForEach([WorkoutActivity.running, .cycling, .traditionalStrength, .functionalStrength, .walking, .mobility]) { activity in
+              Button { entry.activity = activity } label: {
+                Label(activity.title, systemImage: activity.symbol).font(.caption.weight(.semibold))
+                  .frame(maxWidth: .infinity, minHeight: 40)
+                  .foregroundStyle(entry.activity == activity ? RoburStyle.navy : RoburStyle.ink)
+                  .background(entry.activity == activity ? RoburStyle.orange : RoburStyle.background, in: RoundedRectangle(cornerRadius: 8))
+              }.buttonStyle(.plain).accessibilityAddTraits(entry.activity == activity ? .isSelected : [])
+            }
           }
+          Menu { Picker("Activity", selection: $entry.activity) { ForEach(WorkoutActivity.allCases) { Text($0.title).tag($0) } } }
+            label: { Label("All activities · \(entry.activity.title)", systemImage: "ellipsis.circle") }
           DatePicker("Start", selection: $entry.startDate, displayedComponents: [.date, .hourAndMinute])
-          LabeledContent("Duration (minutes)") {
-            TextField("Minutes", value: $entry.durationMinutes, format: .number)
-              .multilineTextAlignment(.trailing).frame(maxWidth: 90)
+          HStack {
+            ForEach([20, 30, 45, 60], id: \.self) { minutes in
+              Button("\(minutes)m") { entry.durationMinutes = minutes }
+                .buttonStyle(.bordered).tint(entry.durationMinutes == minutes ? RoburStyle.orange : .secondary)
+            }
           }
-          Stepper("Adjust duration", value: $entry.durationMinutes, in: 1...1_440, step: 5)
-          Picker("State", selection: $entry.state) {
-            ForEach(PlanEntryState.allCases, id: \.self) { Text($0.title).tag($0) }
-          }
-          Text("Completed plans are marked by you. You can change the state again at any time.")
-            .font(.caption).foregroundStyle(.secondary)
+          Stepper("\(entry.durationMinutes) min", value: $entry.durationMinutes, in: 1...1_440, step: 5)
         }
         if entry.activity.category == .strength {
           Section("Muscle focus") {
             muscleFocusFields
-            Text("Choose the muscles you intend to train. This focus is included in Calendar and Reminders.")
-              .font(.caption).foregroundStyle(.secondary)
           }
         } else if !entry.muscles.isEmpty {
           Section { DisclosureGroup("Muscle focus") { muscleFocusFields } }
         }
         calendarFitSection
-        Section("Move session") {
-          Button("One day later") { moveDraft(days: 1) }
-          Button("One week later") { moveDraft(days: 7) }
-          Text("Keeps the same local time. Save to apply the new date.").font(.caption).foregroundStyle(.secondary)
-        }
-        if let validationMessage { Section { Text(validationMessage).foregroundStyle(.red) } }
-        if let error = store.lastError { Section { Text(error).foregroundStyle(.red) } }
         Section {
-          Button(isUnsaved ? "Create session" : "Save changes") {
-            Task { if await persist() != nil { dismiss() } }
-          }
-          .accessibilityIdentifier("save-training-session")
-          if !isUnsaved {
-            Button("Duplicate session for next week", systemImage: "plus.square.on.square") {
-              Task {
-                guard let id = await persist() else { return }
-                let date = Calendar.current.date(byAdding: .day, value: 7, to: entry.startDate) ?? entry.startDate
-                if store.duplicate(id: id, startDate: date) != nil { dismiss() }
+          DisclosureGroup("More options") {
+            Picker("State", selection: $entry.state) { ForEach(PlanEntryState.allCases, id: \.self) { Text($0.title).tag($0) } }
+            HStack {
+              Button("Tomorrow", systemImage: "arrow.right") { moveDraft(days: 1) }
+              Spacer()
+              Button("Next week", systemImage: "arrow.right.to.line") { moveDraft(days: 7) }
+            }.buttonStyle(.borderless)
+            if !isUnsaved {
+              Button("Duplicate next week", systemImage: "plus.square.on.square") {
+                Task {
+                  guard let id = await persist() else { return }
+                  let date = Calendar.current.date(byAdding: .day, value: 7, to: entry.startDate) ?? entry.startDate
+                  if store.duplicate(id: id, startDate: date) != nil { dismiss() }
+                }
               }
             }
           }
-          Text("Changes save on this device immediately. Linked Calendar events and optional reminders sync in the background.")
-            .font(.caption).foregroundStyle(.secondary)
-          if savedEntry.calendarSyncPending == true || savedEntry.reminderSyncPending == true {
-            Label("Saved locally · sync pending", systemImage: "arrow.clockwise")
-            Button("Retry sync") { Task { await store.reconcile() } }.disabled(store.isWorking)
-          }
         }
-        Section("Calendar") {
+        if let validationMessage { Section { Text(validationMessage).foregroundStyle(.red) } }
+        if let error = store.lastError { Section { Text(error).foregroundStyle(.red) } }
+        if savedEntry.calendarSyncPending == true || savedEntry.reminderSyncPending == true {
+          Section { Label("Sync pending", systemImage: "arrow.clockwise"); Button("Retry sync") { Task { await store.reconcile() } }.disabled(store.isWorking) }
+        }
+        Section {
+          DisclosureGroup("Calendar & reminders") {
           if updatingCalendar { ProgressView("Updating Calendar & Reminders…") }
           if let message = store.actionMessage, !updatingCalendar {
             Text(message).font(.callout).foregroundStyle(.secondary)
@@ -731,6 +732,7 @@ struct TrainingPlanEditor: View {
           } else if entry.state != .completed && entry.endDate > Date() {
             calendarAddControls(allowReExport: false)
           } else { Text("Only in your local plan").foregroundStyle(.secondary) }
+          }
         }.disabled(updatingCalendar)
         if !isUnsaved {
           Section {
@@ -743,7 +745,13 @@ struct TrainingPlanEditor: View {
       }
       .navigationTitle(isUnsaved ? "New session" : "Edit session").navigationBarTitleDisplayMode(.inline)
       .task(id: calendarSearchWindow) { await store.loadCalendarEvents(in: calendarSearchWindow) }
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(isUnsaved ? "Add session" : "Save") { Task { if await persist() != nil { dismiss() } } }
+            .fontWeight(.semibold).accessibilityIdentifier("save-training-session").disabled(updatingCalendar)
+        }
+      }
       .confirmationDialog("Remove this session from Calendar?", isPresented: $showingCalendarRemoval, titleVisibility: .visible) {
         Button("Remove from Calendar", role: .destructive) {
           updatingCalendar = true
@@ -791,8 +799,6 @@ struct TrainingPlanEditor: View {
           Task { await store.requestCalendarAccess(); await store.loadCalendarEvents(in: calendarSearchWindow) }
         }
       }
-      Text("Calendar conflicts are advisory. Saving a session or adding it to Calendar is always allowed.")
-        .font(.caption).foregroundStyle(.secondary)
     }
   }
 

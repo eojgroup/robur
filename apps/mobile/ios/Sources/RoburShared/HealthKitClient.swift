@@ -14,6 +14,11 @@ final class HealthKitClient: ObservableObject {
   @Published private(set) var healthRecoveryRequired = false
 
   #if os(iOS)
+  private var refreshingNutrition = false
+  #if DEBUG
+  private var usesPreviewData = false
+  #endif
+  private var nutritionRefreshPending = false
   @Published private(set) var analyticsWorkouts: [WorkoutRecord] = []
   @Published private(set) var dailyMetrics: [DailyHealthMetrics] = []
   @Published var accountWorkouts: [WorkoutRecord] = [] { didSet { rebuildAccountWorkouts() } }
@@ -225,7 +230,8 @@ final class HealthKitClient: ObservableObject {
     let quantityIdentifiers: [HKQuantityTypeIdentifier] = [
       .vo2Max, .stepCount, .appleExerciseTime, .appleStandTime, .bodyMass,
       .height, .bodyMassIndex, .bodyFatPercentage, .respiratoryRate, .oxygenSaturation,
-      .distanceWalkingRunning, .runningStrideLength
+      .distanceWalkingRunning, .runningStrideLength,
+      .dietaryEnergyConsumed, .dietaryProtein, .dietaryCarbohydrates, .dietaryFatTotal
     ]
     for identifier in quantityIdentifiers {
       if let type = HKObjectType.quantityType(forIdentifier: identifier) { types.insert(type) }
@@ -503,6 +509,7 @@ extension HealthKitClient {
   convenience init(previewWorkouts: [WorkoutRecord], previewReadings: [FitnessReading], defaults: UserDefaults,
                    previewDays: [DailyHealthMetrics] = [], previewProfile: HealthProfile = HealthProfile()) {
     self.init(defaults: defaults)
+    usesPreviewData = true
     workouts = previewWorkouts
     localAnalyticsWorkouts = previewWorkouts
     analyticsHistoryStart = previewWorkouts.map(\.start).min()
@@ -908,6 +915,10 @@ extension HealthKitClient {
       DailyQuantitySpec(metric: .steps, identifier: .stepCount, unit: .count(), cumulative: true),
       DailyQuantitySpec(metric: .exercise, identifier: .appleExerciseTime, unit: .minute(), cumulative: true),
       DailyQuantitySpec(metric: .stand, identifier: .appleStandTime, unit: .minute(), cumulative: true),
+      DailyQuantitySpec(metric: .dietaryEnergy, identifier: .dietaryEnergyConsumed, unit: .kilocalorie(), cumulative: true),
+      DailyQuantitySpec(metric: .protein, identifier: .dietaryProtein, unit: .gram(), cumulative: true),
+      DailyQuantitySpec(metric: .carbohydrates, identifier: .dietaryCarbohydrates, unit: .gram(), cumulative: true),
+      DailyQuantitySpec(metric: .fat, identifier: .dietaryFatTotal, unit: .gram(), cumulative: true),
       DailyQuantitySpec(metric: .energy, identifier: .activeEnergyBurned, unit: .kilocalorie(), cumulative: true),
       DailyQuantitySpec(metric: .restingHR, identifier: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), cumulative: false),
       DailyQuantitySpec(metric: .hrv, identifier: .heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), cumulative: false),
@@ -949,9 +960,55 @@ extension HealthKitClient {
         activeEnergyKcal: values[.energy]?[date], restingHR: values[.restingHR]?[date],
         hrv: values[.hrv]?[date], vo2Max: values[.cardio]?[date], weightKg: values[.weight]?[date],
         respiratoryRate: values[.respiratoryRate]?[date], oxygenSaturation: values[.oxygenSaturation]?[date],
-        bodyFatPercent: values[.bodyFat]?[date], bmi: values[.bmi]?[date], heightCm: values[.height]?[date])
+        bodyFatPercent: values[.bodyFat]?[date], bmi: values[.bmi]?[date], heightCm: values[.height]?[date],
+        dietaryEnergyKcal: values[.dietaryEnergy]?[date], proteinGrams: values[.protein]?[date], carbohydrateGrams: values[.carbohydrates]?[date], fatGrams: values[.fat]?[date])
     }
     return (days, unavailable)
+  }
+
+  /// A serving write refreshes only four bounded aggregate queries, never workout details.
+  func refreshNutritionHistory() async {
+    #if DEBUG
+    if usesPreviewData { return }
+    #endif
+    guard HKHealthStore.isHealthDataAvailable() else { return }
+    if refreshingNutrition { nutritionRefreshPending = true; return }
+    refreshingNutrition = true
+    defer {
+      refreshingNutrition = false
+      if nutritionRefreshPending { nutritionRefreshPending = false; Task { await refreshNutritionHistory() } }
+    }
+    let now = Date(), start = Calendar.current.date(byAdding: .day, value: -90, to: Calendar.current.startOfDay(for: Date()))!
+    let specs: [DailyQuantitySpec] = [
+      .init(metric: .dietaryEnergy, identifier: .dietaryEnergyConsumed, unit: .kilocalorie(), cumulative: true),
+      .init(metric: .protein, identifier: .dietaryProtein, unit: .gram(), cumulative: true),
+      .init(metric: .carbohydrates, identifier: .dietaryCarbohydrates, unit: .gram(), cumulative: true),
+      .init(metric: .fat, identifier: .dietaryFatTotal, unit: .gram(), cumulative: true)
+    ]
+    let paths: [FitnessMetric: WritableKeyPath<DailyHealthMetrics, Double?>] = [.dietaryEnergy: \.dietaryEnergyKcal,
+      .protein: \.proteinGrams, .carbohydrates: \.carbohydrateGrams, .fat: \.fatGrams]
+    var values: [FitnessMetric: [Date: Double]] = [:]
+    await withTaskGroup(of: (FitnessMetric, [Date: Double]?).self) { group in
+      for spec in specs { group.addTask { [self] in (spec.metric, try? await dailyQuantities(spec: spec, start: start, end: now)) } }
+      for await (metric, readings) in group { if let readings { values[metric] = readings } }
+    }
+    guard !values.isEmpty, !Task.isCancelled else { return }
+    func merging(_ source: [DailyHealthMetrics]) -> [DailyHealthMetrics] {
+      var byDate = Dictionary(source.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest })
+      for (metric, readings) in values {
+        guard let path = paths[metric] else { continue }
+        for date in Array(byDate.keys) where date >= start && date <= now { byDate[date]?[keyPath: path] = nil }
+        for (date, value) in readings {
+          var day = byDate[date] ?? DailyHealthMetrics(date: date); day[keyPath: path] = value; byDate[date] = day
+        }
+      }
+      return byDate.values.sorted { $0.date < $1.date }
+    }
+    localDailyMetrics = merging(localDailyMetrics); localUploadDays = merging(localUploadDays)
+    fitnessReadings = HealthHistoryReadings.make(days: localDailyMetrics)
+    healthHistoryRevision = now
+    await saveHistorySummaries(now: now)
+    WidgetCenter.shared.reloadAllTimelines()
   }
 
   private func dailyQuantities(spec: DailyQuantitySpec, start: Date, end: Date) async throws -> [Date: Double] {

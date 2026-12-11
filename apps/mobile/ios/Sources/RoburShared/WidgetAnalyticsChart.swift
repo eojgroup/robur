@@ -8,6 +8,10 @@ struct WidgetAnalyticsChart: View {
   var now = Date()
   static func color(_ signal: WidgetAnalyticsSignal) -> Color {
     switch signal {
+    case .dietaryEnergy: return Color.orange
+    case .protein: return Color(red: 0.43, green: 0.72, blue: 0.57)
+    case .carbohydrates: return Color(red: 0.52, green: 0.68, blue: 0.83)
+    case .fat: return Color(red: 0.72, green: 0.58, blue: 0.42)
     case .recovery, .training, .exercise, .energy: return Color(red: 1, green: 0.65, blue: 0.35)
     case .fitness, .hrv, .steps, .oxygen: return Color(red: 0.43, green: 0.72, blue: 0.57)
     case .sleep, .cardio, .weight, .height: return Color(red: 0.94, green: 0.90, blue: 0.80)

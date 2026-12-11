@@ -29,7 +29,7 @@ final class HealthHistoryCacheTests: XCTestCase {
       distanceKm: nil, energyKcal: 200, averageHeartRate: 120, source: "Health", appleEffort: 6)
     workout.heartRateSamples = [.init(date: now, bpm: 120)]
     workout.splits = [.init(index: 1, minutes: 10, distanceKm: 1)]
-    let day = DailyHealthMetrics(date: now, sleepMinutes: 450, steps: 8000, hrv: 60, respiratoryRate: 14, oxygenSaturation: 98, bodyFatPercent: 20)
+    let day = DailyHealthMetrics(date: now, sleepMinutes: 450, steps: 8000, hrv: 60, respiratoryRate: 14, oxygenSaturation: 98, bodyFatPercent: 20, proteinGrams: 120)
     let cache = HealthHistoryCache(url: url)
     try await cache.save(.init(savedAt: now, days: [day], workouts: [workout], reference: .init(value: 45, establishedAt: now)))
     let restored = await cache.read(now: now)
@@ -41,6 +41,7 @@ final class HealthHistoryCacheTests: XCTestCase {
     let readings = HealthHistoryReadings.make(days: saved.days)
     XCTAssertEqual(readings.first { $0.metric == .oxygenSaturation }?.value, 98)
     XCTAssertEqual(readings.first { $0.metric == .bodyFat }?.value, 20)
+    XCTAssertEqual(readings.first { $0.metric == .protein }?.value, 120)
     XCTAssertEqual(readings.first { $0.metric == .respiratoryRate }?.value, 14)
     XCTAssertNil(readings.first { $0.metric == .weight })
   }

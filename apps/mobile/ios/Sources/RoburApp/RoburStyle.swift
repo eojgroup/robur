@@ -131,7 +131,9 @@ struct RoburRootView: View {
     .onChange(of: reviews.reviews) { _, _ in journal.synchronizeReviews() }
   }
   private var healthObservers: some View {
-    accountObservers.onChange(of: healthKit.healthHistoryRevision) { _, _ in
+    accountObservers.onReceive(NotificationCenter.default.publisher(for: .roburNutritionLogged)) { _ in
+      Task { await healthKit.refreshNutritionHistory() }
+    }.onChange(of: healthKit.healthHistoryRevision) { _, _ in
       cloud.startAutomaticUpload(health: healthKit, journal: journal)
     }
     .onChange(of: healthKit.isLoadingHistory) { _, loading in
@@ -147,7 +149,8 @@ struct RoburRootView: View {
     let projection = WidgetHealthSummary.make(days: request.days, workouts: request.workouts,
       annotations: request.annotations, analysis: summary.recoveryAnalysis)
     if await WidgetOverviewStore.shared.save(projection) { WidgetCenter.shared.reloadAllTimelines() }
-    await HealthNotificationManager.shared.evaluate(summary: summary, days: request.days, stepsGoal: request.stepsGoal)
+    await HealthNotificationManager.shared.evaluate(summary: summary, days: healthKit.healthUploadDays, workouts: healthKit.healthUploadWorkouts,
+      stepsGoal: request.stepsGoal, refreshedAt: healthKit.healthHistoryRevision)
   }
   var body: some View {
     healthObservers

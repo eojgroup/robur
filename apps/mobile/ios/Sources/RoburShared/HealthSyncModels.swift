@@ -86,7 +86,7 @@ enum HealthSyncModelError: LocalizedError {
 enum HealthSyncExport {
   static func make(days: [DailyHealthMetrics], workouts: [WorkoutRecord], readings: [FitnessReading],
                    annotations: [String: WorkoutAnnotation], analysis: RecoveryAnalysis,
-                   includeReviews: Bool, includeDetails: Bool, now: Date = Date(), calendar: Calendar = .current) throws -> [HealthSyncRecord] {
+                   includeReviews: Bool, includeDetails: Bool, includeNutrition: Bool = false, now: Date = Date(), calendar: Calendar = .current) throws -> [HealthSyncRecord] {
     let formatter = DateFormatter()
     formatter.calendar = calendar; formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = calendar.timeZone; formatter.dateFormat = "yyyy-MM-dd"
@@ -109,6 +109,10 @@ enum HealthSyncExport {
         ("respiratoryRate", day.respiratoryRate), ("oxygenSaturation", day.oxygenSaturation),
         ("bodyFatPercent", day.bodyFatPercent), ("bmi", day.bmi), ("heightCm", day.heightCm)
       ])
+      if includeNutrition {
+        data.merge(values([("dietaryEnergyKcal", day.dietaryEnergyKcal), ("proteinGrams", day.proteinGrams),
+          ("carbohydrateGrams", day.carbohydrateGrams), ("fatGrams", day.fatGrams)])) { _, next in next }
+      }
       data["date"] = .string(dateKey(day.date)); data["timeZone"] = .string(calendar.timeZone.identifier)
       data["aggregation"] = .string("HealthKit consolidated daily values; missing readings omitted")
       result.append(.init(kind: "daily", id: dateKey(day.date), observedAt: day.date, data: data))
@@ -137,7 +141,7 @@ enum HealthSyncExport {
         }
       }
     }
-    for reading in readings where reading.date <= now && reading.value.isFinite && reading.value >= 0 {
+    for reading in readings where (includeNutrition || ![FitnessMetric.dietaryEnergy, .protein, .carbohydrates, .fat].contains(reading.metric)) && reading.date <= now && reading.value.isFinite && reading.value >= 0 {
       result.append(.init(kind: "fitness", id: reading.id, observedAt: reading.date,
         data: ["metric": .string(reading.metric.rawValue), "value": .number(reading.value),
           "unit": .string(reading.metric.unit), "aggregation": .string("Daily HealthKit statistic")]))
@@ -157,10 +161,10 @@ enum HealthSyncExport {
 actor HealthExportWorker {
   static let shared = HealthExportWorker()
   func make(days: [DailyHealthMetrics], workouts: [WorkoutRecord], readings: [FitnessReading],
-    annotations: [String: WorkoutAnnotation], analysis: RecoveryAnalysis, includeReviews: Bool, includeDetails: Bool) throws -> [HealthSyncRecord] {
+    annotations: [String: WorkoutAnnotation], analysis: RecoveryAnalysis, includeReviews: Bool, includeDetails: Bool, includeNutrition: Bool = false) throws -> [HealthSyncRecord] {
     try Task.checkCancellation()
     let records = try HealthSyncExport.make(days: days, workouts: workouts, readings: readings, annotations: annotations,
-      analysis: analysis, includeReviews: includeReviews, includeDetails: includeDetails)
+      analysis: analysis, includeReviews: includeReviews, includeDetails: includeDetails, includeNutrition: includeNutrition)
     try Task.checkCancellation()
     return records
   }

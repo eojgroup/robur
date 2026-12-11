@@ -12,6 +12,12 @@ final class WorkoutRouteTests: XCTestCase {
     XCTAssertEqual(TrainingMapSelection.candidates(workouts, days: 1, now: now).count, 24)
     XCTAssertTrue(TrainingMapSelection.candidates(workouts, days: 1, now: now.addingTimeInterval(-30 * 86400)).isEmpty)
   }
+  func testEmbeddedMapUsesParentScopeInsteadOfItsStandaloneThirtyDayDefault() {
+    let now = Date(), start = now.addingTimeInterval(-120 * 86400)
+    let workout = WorkoutRecord(id: UUID().uuidString, start: start, end: start.addingTimeInterval(1800), title: "Run", symbol: "figure.run", minutes: 30, distanceKm: nil, energyKcal: nil, averageHeartRate: nil, source: "Fixture")
+    XCTAssertTrue(TrainingMapSelection.candidates([workout], days: 30, now: now).isEmpty)
+    XCTAssertEqual(TrainingMapSelection.candidates([workout], days: nil, now: now).map(\.id), [workout.id])
+  }
   func testRouteDisplayIsBoundedAndRetainsRealEndpoints() {
     let now = Date()
     let source = (0..<10000).map { WorkoutRoutePoint(latitude: 59 + Double($0) / 100000,

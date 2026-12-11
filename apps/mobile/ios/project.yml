@@ -90,6 +90,7 @@ targets:
       - path: Sources/RoburShared/HealthInsights.swift
       - path: Sources/RoburShared/WidgetHealthSummary.swift
       - path: Sources/RoburShared/Nutrition.swift
+      - path: Sources/RoburShared/NutritionAnalytics.swift
       - path: Sources/RoburShared/WidgetAnalyticsControls.swift
       - path: Sources/RoburShared/WidgetAnalyticsChart.swift
       - path: Sources/RoburShared/MuscleAnatomy.swift
@@ -135,6 +136,7 @@ targets:
       - path: Sources/RoburShared/HealthInsights.swift
       - path: Sources/RoburShared/WidgetHealthSummary.swift
       - path: Sources/RoburShared/Nutrition.swift
+      - path: Sources/RoburShared/NutritionAnalytics.swift
       - path: Sources/RoburShared/WidgetAnalyticsControls.swift
       - path: Sources/RoburShared/WidgetAnalyticsChart.swift
       - path: Sources/RoburShared/MuscleAnatomy.swift

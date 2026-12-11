@@ -3,9 +3,10 @@ import { number, type Point, type Series } from "./data";
 import { analyticsSeries, comparePoints, relativePoints } from "./analytics";
 import { muscleSpecs, overviewProjection, visibleRecords } from "./overview";
 
-export type SignalGroup="All"|"Recovery"|"Fitness"|"Health"|"Training"|"Muscles";
+export type SignalGroup="All"|"Recovery"|"Fitness"|"Health"|"Training"|"Muscles"|"Nutrition";
 export type ChartScale="range"|"raw"|"baseline";
 export function signalGroup(key:string):SignalGroup {
+ if(["dietaryEnergyKcal","proteinGrams","carbohydrateGrams","fatGrams"].includes(key))return "Nutrition";
  if(key.startsWith("muscle"))return "Muscles";
  if(["recovery","sleepMinutes","hrv","restingHR","respiratoryRate"].includes(key))return "Recovery";
  if(["fitness","vo2Max","chronicLoad","acuteLoad"].includes(key))return "Fitness";

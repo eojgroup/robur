@@ -74,6 +74,10 @@ enum FitnessMetric: String, Codable, CaseIterable, Identifiable, Sendable {
   case weight = "Weight", bodyFat = "Body fat", bmi = "BMI", height = "Height"
   case steps = "Steps", exercise = "Exercise", stand = "Stand time", energy = "Active energy", sleep = "Sleep"
   case respiratoryRate = "Respiratory rate", oxygenSaturation = "Blood oxygen"
+  case dietaryEnergy = "Intake"
+  case protein = "Protein"
+  case carbohydrates = "Carbohydrates"
+  case fat = "Fat"
   var id: String { rawValue }
   var unit: String {
     switch self {
@@ -86,6 +90,8 @@ enum FitnessMetric: String, Codable, CaseIterable, Identifiable, Sendable {
     case .height: return "cm"
     case .steps: return "steps"
     case .exercise, .stand, .sleep: return "min"
+    case .dietaryEnergy: return "kcal"
+    case .protein, .carbohydrates, .fat: return "g"
     case .energy: return "kcal"
     case .respiratoryRate: return "breaths/min"
     }
@@ -102,6 +108,7 @@ enum FitnessMetric: String, Codable, CaseIterable, Identifiable, Sendable {
     case .steps: return "Daily steps, aggregated by HealthKit across approved sources."
     case .exercise: return "Daily Apple Exercise Time, when recorded by a compatible device."
     case .stand: return "Apple Stand Time in minutes, not the number of stand hours."
+    case .dietaryEnergy, .protein, .carbohydrates, .fat: return "Recorded nutrition totals in Apple Health. Missing entries remain unknown; a logged day may be incomplete."
     case .energy: return "Daily active energy recorded in Apple Health."
     case .sleep: return "Daily recorded asleep minutes, with overlapping intervals merged."
     case .respiratoryRate: return "Recorded respiratory rate. This view is for personal trends, not diagnosis."

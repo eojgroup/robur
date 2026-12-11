@@ -29,6 +29,10 @@ struct DailyHealthMetrics: Codable, Identifiable, Hashable, Sendable {
   var bodyFatPercent: Double? = nil
   var bmi: Double? = nil
   var heightCm: Double? = nil
+  var dietaryEnergyKcal: Double? = nil
+  var proteinGrams: Double? = nil
+  var carbohydrateGrams: Double? = nil
+  var fatGrams: Double? = nil
 }
 
 extension DailyHealthMetrics {
@@ -36,7 +40,7 @@ extension DailyHealthMetrics {
     var merged = self
     let fields: [WritableKeyPath<DailyHealthMetrics, Double?>] = [\.sleepMinutes, \.steps, \.exerciseMinutes, \.standMinutes,
       \.activeEnergyKcal, \.restingHR, \.hrv, \.vo2Max, \.weightKg, \.respiratoryRate, \.oxygenSaturation,
-      \.bodyFatPercent, \.bmi, \.heightCm]
+      \.bodyFatPercent, \.bmi, \.heightCm, \.dietaryEnergyKcal, \.proteinGrams, \.carbohydrateGrams, \.fatGrams]
     for key in fields where merged[keyPath: key] == nil { merged[keyPath: key] = shared[keyPath: key] }
     return merged
   }

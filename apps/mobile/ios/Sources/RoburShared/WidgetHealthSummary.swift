@@ -5,11 +5,11 @@ struct WidgetTrendPoint: Codable, Equatable, Sendable {
   let value: Double
 }
 enum WidgetAnalyticsMode: String, Codable, CaseIterable, Identifiable, Sendable {
-  case recovery, fitness, activity, signals, muscles, actions
+  case recovery, fitness, activity, signals, nutrition, muscles, actions
   var id: String { rawValue }
   var title: String { rawValue.capitalized }
   var symbol: String {
-    switch self { case .recovery: return "heart.circle"; case .fitness: return "chart.xyaxis.line"; case .activity: return "figure.run"; case .signals: return "waveform.path.ecg"; case .actions: return "bolt.fill"; case .muscles: return "figure.strengthtraining.traditional" }
+    switch self { case .nutrition: return "fork.knife"; case .recovery: return "heart.circle"; case .fitness: return "chart.xyaxis.line"; case .activity: return "figure.run"; case .signals: return "waveform.path.ecg"; case .actions: return "bolt.fill"; case .muscles: return "figure.strengthtraining.traditional" }
   }
   var availableSignals: [WidgetAnalyticsSignal] {
     switch self {
@@ -17,6 +17,7 @@ enum WidgetAnalyticsMode: String, Codable, CaseIterable, Identifiable, Sendable 
     case .fitness: return [.fitness, .cardio, .training, .exercise]
     case .activity: return [.training, .steps, .exercise, .energy]
     case .signals: return [.hrv, .restingHR, .sleep, .respiratoryRate, .oxygen, .weight]
+    case .nutrition: return [.dietaryEnergy, .protein, .carbohydrates, .fat]
     case .muscles, .actions: return []
     }
   }
@@ -28,10 +29,12 @@ enum WidgetAnalyticsPeriod: String, Codable, CaseIterable, Identifiable, Sendabl
   var title: String { "\(days)d" }
 }
 enum WidgetAnalyticsSignal: String, Codable, CaseIterable, Identifiable, Sendable {
+  case dietaryEnergy, protein, carbohydrates, fat
   case recovery, fitness, training, sleep, hrv, restingHR, steps, exercise, stand, energy, cardio, respiratoryRate, oxygen, weight, bodyFat, bmi, height
   var id: String { rawValue }
   var title: String {
     switch self {
+    case .dietaryEnergy: return "Intake"; case .protein: return "Protein"; case .carbohydrates: return "Carbs"; case .fat: return "Fat"
     case .recovery: return "Recovery"; case .fitness: return "Fitness"; case .training: return "Training"
     case .sleep: return "Sleep"; case .hrv: return "HRV"; case .restingHR: return "Resting HR"; case .steps: return "Steps"
     case .exercise: return "Exercise"; case .stand: return "Stand"; case .energy: return "Energy"; case .cardio: return "VO₂ max"
@@ -41,6 +44,7 @@ enum WidgetAnalyticsSignal: String, Codable, CaseIterable, Identifiable, Sendabl
   }
   var unit: String {
     switch self {
+    case .dietaryEnergy: return "kcal"; case .protein, .carbohydrates, .fat: return "g"
     case .recovery, .fitness: return "/100"; case .training, .sleep, .exercise, .stand: return "min"
     case .hrv: return "ms"; case .restingHR: return "bpm"; case .steps: return "steps"; case .energy: return "kcal"
     case .cardio: return "mL/kg/min"; case .respiratoryRate: return "/min"; case .oxygen, .bodyFat: return "%"
@@ -157,6 +161,10 @@ struct WidgetHealthSummary: Codable, Equatable, Sendable {
       ("sleep", "Sleep", "min", \.sleepMinutes), ("hrv", "HRV · SDNN", "ms", \.hrv),
       ("restingHR", "Resting HR", "bpm", \.restingHR), ("steps", "Steps", "steps", \.steps),
       ("exercise", "Exercise", "min", \.exerciseMinutes), ("stand", "Stand time", "min", \.standMinutes),
+      ("dietaryEnergy", "Intake", "kcal", \.dietaryEnergyKcal),
+      ("protein", "Protein", "g", \.proteinGrams),
+      ("carbohydrates", "Carbohydrates", "g", \.carbohydrateGrams),
+      ("fat", "Fat", "g", \.fatGrams),
       ("energy", "Active energy", "kcal", \.activeEnergyKcal), ("cardio", "VO₂ max", "mL/kg/min", \.vo2Max),
       ("respiratoryRate", "Respiratory rate", "/min", \.respiratoryRate), ("oxygen", "Oxygen saturation", "%", \.oxygenSaturation),
       ("weight", "Body mass", "kg", \.weightKg), ("bodyFat", "Body fat", "%", \.bodyFatPercent), ("bmi", "BMI", "kg/m²", \.bmi), ("height", "Height", "cm", \.heightCm)

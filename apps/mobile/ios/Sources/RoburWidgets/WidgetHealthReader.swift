@@ -37,9 +37,14 @@ final class WidgetHealthReader: @unchecked Sendable {
     async let steps = quantity(.stepCount, unit: .count(), cumulative: true, from: start, to: now)
     async let exercise = quantity(.appleExerciseTime, unit: .minute(), cumulative: true, from: start, to: now)
     async let cardio = quantity(.vo2Max, unit: HKUnit(from: "ml/kg*min"), cumulative: false, from: start, to: now)
+    async let intake = quantity(.dietaryEnergyConsumed, unit: .kilocalorie(), cumulative: true, from: start, to: now)
+    async let protein = quantity(.dietaryProtein, unit: .gram(), cumulative: true, from: start, to: now)
+    async let carbs = quantity(.dietaryCarbohydrates, unit: .gram(), cumulative: true, from: start, to: now)
+    async let fat = quantity(.dietaryFatTotal, unit: .gram(), cumulative: true, from: start, to: now)
     async let sleeping = samples(type: HKObjectType.categoryType(forIdentifier: .sleepAnalysis)!, from: start, to: now)
     async let sessions = samples(type: HKObjectType.workoutType(), from: start, to: now)
     let (h, r, s, e, c, sleep, workouts) = await (hrv, resting, steps, exercise, cardio, sleeping, sessions)
+    let (n, p, carbohydrate, f) = await (intake, protein, carbs, fat)
     let asleep = Set([HKCategoryValueSleepAnalysis.asleepUnspecified, .asleepCore, .asleepDeep, .asleepREM].map(\.rawValue))
     let intervals = sleep.compactMap { sample -> DateInterval? in
       guard let sample = sample as? HKCategorySample, asleep.contains(sample.value) else { return nil }
@@ -47,10 +52,10 @@ final class WidgetHealthReader: @unchecked Sendable {
       return b > a ? DateInterval(start: a, end: b) : nil
     }
     let sleepDays = HealthImportMath.sleepMinutes(intervals: intervals, calendar: .current, wakingDay: true)
-    let dates = Set(h.keys).union(r.keys).union(s.keys).union(e.keys).union(c.keys).union(sleepDays.keys)
+    let dates = Set(h.keys).union(r.keys).union(s.keys).union(e.keys).union(c.keys).union(sleepDays.keys).union(n.keys).union(p.keys).union(carbohydrate.keys).union(f.keys)
     let days = dates.sorted().map { date in
       DailyHealthMetrics(date: date, sleepMinutes: sleepDays[date], steps: s[date], exerciseMinutes: e[date],
-        restingHR: r[date], hrv: h[date], vo2Max: c[date])
+        restingHR: r[date], hrv: h[date], vo2Max: c[date], dietaryEnergyKcal: n[date], proteinGrams: p[date], carbohydrateGrams: carbohydrate[date], fatGrams: f[date])
     }
     let records = workouts.compactMap { $0 as? HKWorkout }.map { workout in
       let hrType = HKQuantityType.quantityType(forIdentifier: .heartRate)!
@@ -65,6 +70,19 @@ final class WidgetHealthReader: @unchecked Sendable {
     // Direct Health access cannot read the app's private workout review journal.
     if annotations == nil { summary.muscleTraining = nil }
     return summary
+  }
+
+  func readNutrition(now: Date = Date()) async -> [WidgetMetricTrend] {
+    let start = Calendar.current.date(byAdding: .day, value: -27, to: Calendar.current.startOfDay(for: now))!
+    async let intake = quantity(.dietaryEnergyConsumed, unit: .kilocalorie(), cumulative: true, from: start, to: now)
+    async let protein = quantity(.dietaryProtein, unit: .gram(), cumulative: true, from: start, to: now)
+    async let carbs = quantity(.dietaryCarbohydrates, unit: .gram(), cumulative: true, from: start, to: now)
+    async let fat = quantity(.dietaryFatTotal, unit: .gram(), cumulative: true, from: start, to: now)
+    let (n, p, c, f) = await (intake, protein, carbs, fat)
+    let values = [n, p, c, f]
+    return zip([WidgetAnalyticsSignal.dietaryEnergy, .protein, .carbohydrates, .fat], values).map { signal, values in
+      WidgetMetricTrend(signal: signal, points: values.keys.sorted().map { WidgetTrendPoint(date: $0, value: values[$0]!) })
+    }
   }
 
   private func samples(type: HKSampleType, from start: Date, to end: Date) async -> [HKSample] {

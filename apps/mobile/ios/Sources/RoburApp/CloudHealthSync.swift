@@ -366,7 +366,8 @@ final class CloudHealthSync: ObservableObject {
       let analysis = try await TrainingAnalysisWorker.shared.make(analysisRequest).recoveryAnalysis
       let records = try await HealthExportWorker.shared.make(days: analysisRequest.days.filter { $0.date >= cutoff }, workouts: workouts,
         readings: readings, annotations: analysisRequest.annotations, analysis: analysis,
-        includeReviews: workoutReviews && fullHistory, includeDetails: detailedSamples && fullHistory)
+        includeReviews: workoutReviews && fullHistory, includeDetails: detailedSamples && fullHistory,
+        includeNutrition: defaults.bool(forKey: "RoburNutritionCloud"))
       let batches = try HealthSyncBatch.split(records.filter { $0.observedAt >= cutoff }, sourceDeviceId: connection.sourceDeviceId)
       for (index, batch) in batches.enumerated() {
         try Task.checkCancellation()

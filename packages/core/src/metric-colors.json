@@ -227,5 +227,37 @@
     "light": "#C06330",
     "dark": "#F3B781",
     "aliases": []
+  },
+  "dietaryEnergy": {
+    "light": "#AC491B",
+    "dark": "#FFA65A",
+    "aliases": [
+      "dietaryEnergyKcal",
+      "Energy intake"
+    ]
+  },
+  "protein": {
+    "light": "#29634E",
+    "dark": "#6EB892",
+    "aliases": [
+      "proteinGrams",
+      "Protein"
+    ]
+  },
+  "carbohydrates": {
+    "light": "#315D87",
+    "dark": "#85ADD4",
+    "aliases": [
+      "carbohydrateGrams",
+      "Carbohydrates"
+    ]
+  },
+  "fat": {
+    "light": "#83613D",
+    "dark": "#DBC59F",
+    "aliases": [
+      "fatGrams",
+      "Fat"
+    ]
   }
 }

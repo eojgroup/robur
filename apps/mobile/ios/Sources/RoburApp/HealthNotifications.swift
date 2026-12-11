@@ -20,12 +20,13 @@ final class HealthNotificationManager: ObservableObject {
     let movement = defaults.bool(forKey: "RoburMovementReminder")
     let insights = defaults.bool(forKey: "RoburInsightAlerts")
     let reviews = defaults.bool(forKey: "RoburWorkoutReviewReminders")
+    let nutrition = defaults.bool(forKey: "RoburNutritionAlerts")
     center.removePendingNotificationRequests(withIdentifiers: identifiers)
-    if !reviews {
-      let pending = await center.pendingNotificationRequests()
-      center.removePendingNotificationRequests(withIdentifiers: pending.filter { $0.identifier.hasPrefix("robur.review.") }.map(\.identifier))
-    }
-    guard daily || weekly || movement || insights || reviews else {
+    let pending = await center.pendingNotificationRequests()
+    center.removePendingNotificationRequests(withIdentifiers: pending.filter {
+      $0.identifier.hasPrefix("robur.insight.") || (!reviews && $0.identifier.hasPrefix("robur.review."))
+    }.map(\.identifier))
+    guard daily || weekly || movement || insights || reviews || nutrition else {
       status = "Notifications are off."
       return
     }
@@ -33,51 +34,40 @@ final class HealthNotificationManager: ObservableObject {
       let granted = try await center.requestAuthorization(options: [.alert, .sound])
       guard currentRevision == revision else { return }
       guard granted else { status = "Notifications are disabled in iOS Settings."; return }
-      if daily {
-        try await schedule(id: "robur.readiness", title: "A fresh start", body: "Open Robur to refresh your readiness and choose today’s training.", hour: 8)
-      }
-      if weekly {
-        try await schedule(id: "robur.weekly", title: "Your week in perspective", body: "Review your training, activity and recovery trends in Robur.", hour: 18, weekday: 1)
-      }
-      if movement {
-        for hour in 9...20 {
-          try await schedule(id: "robur.move.\(hour)", title: "Make room for movement", body: "A short walk or standing break can be part of your day.", hour: hour, minute: 50)
-        }
-      }
       if currentRevision != revision { await applySettings(); return }
-      status = "Your selected reminders are scheduled on this device."
+      status = "Enabled. Alerts require fresh Health data and a relevant change or personal target."
       error = nil
     } catch {
       self.error = "Unable to schedule notifications: \(error.localizedDescription)"
     }
   }
 
-  private func schedule(id: String, title: String, body: String, hour: Int, minute: Int = 0, weekday: Int? = nil) async throws {
-    let content = UNMutableNotificationContent()
-    content.title = title
-    content.body = body
-    content.sound = .default
-    let components = DateComponents(hour: hour, minute: minute, weekday: weekday)
-    let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-    try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-  }
-
-  func evaluate(summary: InsightsSummary, days: [DailyHealthMetrics], stepsGoal: Double, now: Date = Date()) async {
-    guard defaults.bool(forKey: "RoburInsightAlerts") else { return }
+  func evaluate(summary: InsightsSummary, days: [DailyHealthMetrics], workouts: [WorkoutRecord], stepsGoal: Double,
+      refreshedAt: Date?, now: Date = Date()) async {
+    let preferences = HealthAlertPreferences(daily: defaults.bool(forKey: "RoburDailyReminder"),
+      weekly: defaults.bool(forKey: "RoburWeeklyReminder"), movement: defaults.bool(forKey: "RoburMovementReminder"),
+      insights: defaults.bool(forKey: "RoburInsightAlerts"), nutrition: defaults.bool(forKey: "RoburNutritionAlerts"))
+    let candidates = NotificationTargeting.candidates(days: days, workouts: workouts, summary: summary, preferences: preferences,
+      stepsGoal: stepsGoal, proteinGoal: defaults.double(forKey: "RoburNutritionProteinGoal"), refreshedAt: refreshedAt, now: now)
+    guard (8..<21).contains(Calendar.current.component(.hour, from: now)), !candidates.isEmpty else { return }
     let settings = await center.notificationSettings()
     guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-    let calendar = Calendar.current
-    let today = calendar.startOfDay(for: now)
-    if let day = days.first(where: { calendar.isDate($0.date, inSameDayAs: now) }), let steps = day.steps, steps >= stepsGoal {
-      await insight(key: "steps.\(today.timeIntervalSince1970)", title: "Daily goal reached", body: "You reached your step goal. Your activity overview has been updated.")
+    // One relevant alert per refresh; at most two per day, at least six hours apart.
+    let day = Calendar.current.startOfDay(for: now).timeIntervalSince1970
+    if defaults.double(forKey: "RoburAlertBudgetDay") != day {
+      defaults.set(day, forKey: "RoburAlertBudgetDay"); defaults.set(0, forKey: "RoburAlertBudgetCount")
     }
-    if summary.loadStatus.lowercased() == "high" {
-      await insight(key: "load.\(today.timeIntervalSince1970)", title: "Check your training balance", body: "Your recent training load is above your usual range. Open Robur to review the trend and how you feel.")
-    }
-    if let trend = summary.trends.first(where: { $0.direction.lowercased().contains("sustained") }) {
-      let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? today
-      await insight(key: "trend.\(week.timeIntervalSince1970)", title: "A longer-term pattern", body: "A sustained health trend is available in your private Robur overview.")
-      _ = trend
+    guard defaults.integer(forKey: "RoburAlertBudgetCount") < 2,
+      now.timeIntervalSince1970 - defaults.double(forKey: "RoburAlertLastSent") >= 6 * 3600 else { return }
+    for candidate in candidates {
+      let category = candidate.id.components(separatedBy: ".")[0]
+      guard defaults.string(forKey: "RoburLastInsight." + category) != candidate.id else { continue }
+      if await insight(key: candidate.id, title: candidate.title,
+        body: defaults.bool(forKey: "RoburNotificationDetails") ? candidate.detail : candidate.privateBody) {
+        defaults.set(now.timeIntervalSince1970, forKey: "RoburAlertLastSent")
+        defaults.set(defaults.integer(forKey: "RoburAlertBudgetCount") + 1, forKey: "RoburAlertBudgetCount")
+      }
+      break
     }
   }
 
@@ -98,7 +88,7 @@ final class HealthNotificationManager: ObservableObject {
     defaults.set(Array(sent.suffix(100)), forKey: key)
     let content = UNMutableNotificationContent()
     content.title = "Make the session yours"
-    content.body = "Open Robur for a quick review tailored to your recent workout. A few taps is all it takes."
+    content.body = defaults.bool(forKey: "RoburNotificationDetails") ? "\(workout.activityType.title) · \(Int(workout.minutes)) min. Add effort and muscle tags to improve your analysis." : "Your recent session is ready for effort and muscle tags in Robur."
     content.sound = .default
     do {
       try await center.add(UNNotificationRequest(identifier: "robur.review." + workout.id, content: content,
@@ -114,9 +104,9 @@ final class HealthNotificationManager: ObservableObject {
     center.removeDeliveredNotifications(withIdentifiers: ["robur.review." + id])
   }
 
-  private func insight(key: String, title: String, body: String) async {
+  private func insight(key: String, title: String, body: String) async -> Bool {
     let storageKey = "RoburLastInsight." + key.components(separatedBy: ".").first!
-    guard defaults.string(forKey: storageKey) != key else { return }
+    guard defaults.string(forKey: storageKey) != key else { return false }
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
@@ -125,7 +115,8 @@ final class HealthNotificationManager: ObservableObject {
       try await center.add(UNNotificationRequest(identifier: "robur.insight." + key, content: content,
         trigger: UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)))
       defaults.set(key, forKey: storageKey)
-    } catch { self.error = "Unable to deliver insight: \(error.localizedDescription)" }
+      return true
+    } catch { self.error = "Unable to deliver insight: \(error.localizedDescription)"; return false }
   }
 }
 
@@ -138,6 +129,8 @@ struct HealthSettingsView: View {
   @AppStorage("RoburMovementReminder") private var movement = false
   @AppStorage("RoburInsightAlerts") private var alerts = false
   @AppStorage("RoburWorkoutReviewReminders") private var reviews = false
+  @AppStorage("RoburNutritionAlerts") private var nutritionAlerts = false
+  @AppStorage("RoburNotificationDetails") private var notificationDetails = false
   @AppStorage("RoburMotionSuggestions") private var motionSuggestions = false
   @StateObject private var motion = WorkoutMotionSuggestions.shared
   @AppStorage("RoburStepsGoal") private var stepsGoal: Double = 8000
@@ -187,14 +180,16 @@ struct HealthSettingsView: View {
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("Local notifications") {
-        Toggle("Daily readiness reminder · 08:00", isOn: $daily)
-        Toggle("Weekly review · Sunday 18:00", isOn: $weekly)
-        Toggle("Movement breaks · 09:50–20:50", isOn: $movement)
-        Toggle("Goal and sustained-trend insights", isOn: $alerts)
+        Toggle("Morning recovery changes · after 08:00", isOn: $daily)
+        Toggle("Weekly training summary · Sunday evening", isOn: $weekly)
+        Toggle("Low recorded activity · evening", isOn: $movement)
+        Toggle("Personal targets & recovery changes", isOn: $alerts)
+        Toggle("Nutrition target reached", isOn: $nutritionAlerts)
         Toggle("Quick review after workouts", isOn: $reviews)
+        Toggle("Show Health details in notifications", isOn: $notificationDetails)
         Text(notifications.status).font(.caption).foregroundStyle(.secondary)
         if let error = notifications.error { Text(error).font(.caption).foregroundStyle(.red) }
-        Text("Times follow your device’s local time. Movement breaks follow a schedule; they do not infer that you are sitting. Goal, trend and imported-workout review alerts are checked when Health data refreshes. Recorded workouts also offer a review immediately. Health values are not included on the lock screen.")
+        Text("Checked when Health refreshes while Robur is open. Uses recent local data, personal baselines and your chosen targets. No generic repeating alerts. Quiet hours 21:00–08:00; at most two insight alerts per day, six hours apart. Health values stay private unless you enable details. Workout reviews are separate.")
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("Health access") {
@@ -213,6 +208,7 @@ struct HealthSettingsView: View {
     .onChange(of: weekly) { _, _ in refreshNotifications() }
     .onChange(of: movement) { _, _ in refreshNotifications() }
     .onChange(of: alerts) { _, _ in refreshNotifications() }
+    .onChange(of: nutritionAlerts) { _, _ in refreshNotifications() }
     .onChange(of: reviews) { _, _ in refreshNotifications() }
     .onChange(of: motionSuggestions) { _, _ in motion.updateMonitoring() }
     .confirmationDialog("Apply these daily goals?", isPresented: $confirmGoals) {

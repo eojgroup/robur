@@ -21,8 +21,8 @@ actor WidgetOverviewStore {
   static func encoded(_ summary: WidgetHealthSummary) -> Data? {
     guard summary.recoveryTrend.count <= 60, summary.fitnessTrend.count <= 60,
       summary.cardioTrend.count <= 60, summary.activityTrend.count <= 60,
-      summary.healthReadings.count <= 20, summary.trainingMix.count <= 5,
-      summary.signalTrends.count <= 17, summary.signalTrends.allSatisfy({ $0.points.count <= 60 }),
+      summary.healthReadings.count <= 24, summary.trainingMix.count <= 5,
+      summary.signalTrends.count <= 24, summary.signalTrends.allSatisfy({ $0.points.count <= 60 }),
       (summary.muscleTraining?.exposure.count ?? 0) <= 9,
       let data = try? JSONEncoder().encode(summary), data.count <= byteLimit else { return nil }
     return data
@@ -48,6 +48,18 @@ actor WidgetOverviewStore {
       let summary = try? JSONDecoder().decode(WidgetHealthSummary.self, from: data),
       summary.refreshedAt <= now.addingTimeInterval(60), now.timeIntervalSince(summary.refreshedAt) < 86_400 else { return nil }
     return summary
+  }
+  func updateNutrition(_ trends: [WidgetMetricTrend], now: Date = Date()) {
+    var summary = read(now: now) ?? WidgetHealthSummary(refreshedAt: now)
+    let signals: Set<WidgetAnalyticsSignal> = [.dietaryEnergy, .protein, .carbohydrates, .fat]
+    summary.signalTrends.removeAll { signals.contains($0.signal) }
+    summary.signalTrends += trends.filter { signals.contains($0.signal) }
+    summary.healthReadings.removeAll { signals.contains(WidgetAnalyticsSignal(rawValue: $0.key) ?? .recovery) }
+    summary.healthReadings += trends.compactMap { trend in
+      guard signals.contains(trend.signal), let point = trend.points.last, point.value.isFinite, point.value >= 0 else { return nil }
+      return OverviewHealthReading(key: trend.signal.rawValue, title: trend.signal.title, value: point.value, unit: trend.signal.unit, date: point.date)
+    }
+    save(summary)
   }
   func clear() {
     guard let query = query() else { return }

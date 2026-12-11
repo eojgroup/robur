@@ -12,9 +12,9 @@ const fmt=(value:number|undefined,digits=1)=>value===undefined?"—":value.toLoc
 const delta=(value:number|undefined)=>value===undefined?"—":`${value>0?"+":""}${fmt(value)}`;
 const dateLabel=(value:string|undefined)=>value?new Date(`${value}T12:00:00`).toLocaleDateString(undefined,{day:"numeric",month:"short"}):"No reading";
 const panels:Panel[]=["Signals","Muscles","Sessions","Map"];
-const groups:SignalGroup[]=["All","Recovery","Fitness","Health","Training","Muscles"];
+const groups:SignalGroup[]=["All","Recovery","Fitness","Health","Training","Muscles","Nutrition"];
 const palettes=["#F6A66C","#C2D7AD","#AFC7E3","#D9C69D","#B8ABC9","#8DBAAF"];
-const presets:Record<string,string[]>={Recovery:["recovery","hrv","sleepMinutes","restingHR"],Fitness:["fitness","vo2Max","chronicLoad","strengthMinutes"],Training:["trainingMinutes","sessionLoad","appleEffort","personalFeeling"],Health:["steps","weightKg","oxygenSaturation","respiratoryRate"]};
+const presets:Record<string,string[]>={Nutrition:["dietaryEnergyKcal","proteinGrams","carbohydrateGrams","fatGrams"],Recovery:["recovery","hrv","sleepMinutes","restingHR"],Fitness:["fitness","vo2Max","chronicLoad","strengthMinutes"],Training:["trainingMinutes","sessionLoad","appleEffort","personalFeeling"],Health:["steps","weightKg","oxygenSaturation","respiratoryRate"]};
 type Panel="Signals"|"Muscles"|"Sessions"|"Map";
 
 function PrimaryChart({series,scale,selected,onSelect}:{series:Series[];scale:ChartScale;selected?:string;onSelect(date:string):void}) {

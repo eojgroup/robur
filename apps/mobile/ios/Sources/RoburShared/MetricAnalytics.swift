@@ -1,6 +1,7 @@
 import Foundation
 
 enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
+  case dietaryEnergy, protein, carbohydrates, fat
   case recovery, fitness, acuteLoad, chronicLoad, sleep, hrv, restingHR, respiratoryRate, oxygen
   case steps, exercise, stand, energy, cardio, weight, bodyFat, bmi, appleLoad, trainingMinutes, appleEffort, personalFeeling
   case enduranceMinutes, strengthMinutes, mobilityMinutes, sportMinutes
@@ -20,6 +21,10 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .steps: return "Steps"
     case .exercise: return "Exercise"
     case .stand: return "Stand time"
+    case .dietaryEnergy: return "Energy intake"
+    case .protein: return "Protein"
+    case .carbohydrates: return "Carbohydrates"
+    case .fat: return "Fat"
     case .energy: return "Active energy"
     case .cardio: return "VO₂ max"
     case .weight: return "Weight"
@@ -48,6 +53,8 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .respiratoryRate: return "breaths/min"
     case .oxygen, .bodyFat: return "%"
     case .steps: return "steps"
+    case .dietaryEnergy: return "kcal"
+    case .protein, .carbohydrates, .fat: return "g"
     case .energy: return "kcal"
     case .cardio: return "mL/kg/min"
     case .weight: return "kg"
@@ -79,6 +86,7 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     }
   }
   var group: String {
+    if [.dietaryEnergy, .protein, .carbohydrates, .fat].contains(self) { return "Nutrition" }
     if muscle != nil { return "Muscle groups" }
     if trainingCategory != nil || [.trainingMinutes,.appleLoad,.appleEffort,.personalFeeling].contains(self) { return "Training" }
     if [.recovery,.fitness,.acuteLoad,.chronicLoad,.sleep,.hrv,.restingHR].contains(self) { return "Recovery & fitness" }
@@ -94,6 +102,10 @@ enum AnalyticsMetric: String, CaseIterable, Identifiable, Sendable {
     case .steps: return \.steps
     case .exercise: return \.exerciseMinutes
     case .stand: return \.standMinutes
+    case .dietaryEnergy: return \.dietaryEnergyKcal
+    case .protein: return \.proteinGrams
+    case .carbohydrates: return \.carbohydrateGrams
+    case .fat: return \.fatGrams
     case .energy: return \.activeEnergyKcal
     case .cardio: return \.vo2Max
     case .weight: return \.weightKg

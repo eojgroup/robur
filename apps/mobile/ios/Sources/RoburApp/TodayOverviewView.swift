@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 
 private enum AnalysisPanel: String, CaseIterable, Identifiable {
-  case signals = "Signals", muscles = "Muscles", sessions = "Sessions", map = "Map"
+  case signals = "Signals", nutrition = "Food", muscles = "Muscles", sessions = "Sessions", map = "Map"
   var id: String { rawValue }
 }
 
@@ -34,11 +34,14 @@ struct TodayOverviewView: View {
   @State private var draft: PlanEntry?
   @State private var detail: WorkoutRecord?
   @State private var routeWorkout: WorkoutRecord?
-  @State private var showTrainingMap = false
   @State private var updating = false
   @State private var calculationID = UUID()
   @State private var initialCacheRead = false
-  init(muscles: Bool = false) { _panel = State(initialValue: muscles ? .muscles : .signals) }
+  private let previewRoutes: [String: WorkoutRouteTrack]
+  init(muscles: Bool = false, map: Bool = false, previewRoutes: [String: WorkoutRouteTrack] = [:]) {
+    self.previewRoutes = previewRoutes
+    _panel = State(initialValue: map ? .map : muscles ? .muscles : .signals)
+  }
   private var request: TrainingAnalysisRequest {
     TrainingAnalysisRequest(days: health.dailyMetrics, workouts: health.analyticsWorkouts,
       annotations: journal.annotations, maxHR: maxHR, stepsGoal: stepsGoal,
@@ -53,16 +56,16 @@ struct TodayOverviewView: View {
       .sheet(item: $draft) { TrainingPlanEditor(entry: $0, store: .shared, isNew: true) }
       .sheet(item: $detail) { WorkoutDetailView(workout: $0) }
       .sheet(item: $routeWorkout) { workout in NavigationStack { WorkoutRouteView(workout: workout) } }
-      .sheet(isPresented: $showTrainingMap) { NavigationStack { TrainingMapOverview(workouts: workouts) } }
   }
   private var observedWorkspace: some View {
     workspace
       .task { await restoreOverview(); if health.authorizationRequested { await health.refreshTodaySnapshot() } }
       .task(id: request) { if initialCacheRead { await updateData() } }
       .task(id: plotKey) { await prepareChart() }
+      .onChange(of: panel) { _, value in if value == .nutrition { chosen = [.dietaryEnergy, .protein, .carbohydrates, .fat] } }
       .onChange(of: health.historyRange) { _, _ in selected = nil; Task { await updateData() } }
       .onChange(of: requestedInspector, initial: true) { _, value in
-        if let target = AnalysisPanel(rawValue: value) { panel = target; if target == .map { showTrainingMap = true }; requestedInspector = "" }
+        if let target = AnalysisPanel(rawValue: value) { panel = target; requestedInspector = "" }
       }
       .onChange(of: cloud.accountID) { _, _ in overview = nil; readings = [:]; signals = [] }
   }
@@ -193,10 +196,14 @@ struct TodayOverviewView: View {
     }
   }
   private var panelPicker: some View {
-    Picker("Inspector", selection: $panel) { ForEach(AnalysisPanel.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+    Picker("Inspector", selection: $panel) { ForEach(AnalysisPanel.allCases) { item in
+      if item == .nutrition { Image(systemName: "fork.knife").accessibilityLabel("Nutrition").tag(item) }
+      else { Text(item.rawValue).tag(item) }
+    } }.pickerStyle(.segmented)
   }
   @ViewBuilder private var inspector: some View {
     switch panel {
+    case .nutrition: ScrollView { NutritionTrendsView(trends: NutritionAnalytics.trends(days: health.dailyMetrics), compact: true).padding(8) }
     case .signals: signalInspector
     case .muscles: muscleInspector
     case .sessions: sessionInspector
@@ -279,17 +286,16 @@ struct TodayOverviewView: View {
     }.padding(9).overlay(alignment: .bottom) { Divider().opacity(0.4) }
   }
   private var mapInspector: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("TRAINING GEOGRAPHY").font(.caption2.monospaced().weight(.semibold))
-        Button("Open training map overview", systemImage: "map.fill") { showTrainingMap = true }.buttonStyle(.borderedProminent)
-        Text("Compare routes and training types, filter the period, then inspect a session. Coordinates stay on this device.").font(.caption).foregroundStyle(.secondary)
-        ForEach(workouts.prefix(30)) { workout in
-          Button { routeWorkout = workout } label: { sessionRow(workout) }.buttonStyle(.plain)
-        }
-        if workouts.isEmpty { Text("Load workout history to explore recorded routes.").font(.caption).foregroundStyle(.secondary) }
-      }.padding(8)
-    }.background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+    VStack(spacing: 4) {
+      if let selected {
+        HStack {
+          Text(selected, format: .dateTime.day().month()).font(.caption2.monospaced())
+          Spacer()
+          Button("Full range", systemImage: "xmark.circle") { self.selected = nil }.font(.caption2)
+        }.padding(.horizontal, 6)
+      }
+      TrainingMapOverview(workouts: workouts.filter { selected == nil || Calendar.current.isDate($0.start, inSameDayAs: selected!) }, embedded: true, previewTracks: previewRoutes)
+    }
   }
   private var eventStrip: some View {
     VStack(alignment: .leading, spacing: 5) {

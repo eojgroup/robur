@@ -83,9 +83,10 @@ final class NutritionStore: ObservableObject {
   func authorize() async throws {
     guard HKHealthStore.isHealthDataAvailable() else { throw NutritionError.unavailable }
     let types: Set<HKSampleType> = Set([HKQuantityTypeIdentifier.dietaryEnergyConsumed, .dietaryProtein, .dietaryCarbohydrates, .dietaryFatTotal].compactMap { HKQuantityType.quantityType(forIdentifier: $0) })
-    try await health.requestAuthorization(toShare: types, read: [])
+    try await health.requestAuthorization(toShare: types, read: Set(types.map { $0 as HKObjectType }))
   }
-  func log(_ preset: NutritionPreset) async throws {
+  func log(_ recipe: NutritionPreset, servings: Double = 1) async throws {
+    guard let preset = NutritionAnalytics.scaled(recipe, servings: servings) else { throw NutritionError.invalid }
     guard preset.isValid else { throw NutritionError.invalid }
     guard !saving else { throw NutritionError.busy }
     saving = true; defer { saving = false }
@@ -106,7 +107,15 @@ final class NutritionStore: ObservableObject {
       HKMetadataKeyWasUserEntered: true, "com.eojgroup.robur.ingredients": preset.ingredients,
       "com.eojgroup.robur.creatineGrams": preset.creatineGrams])
     try await health.save(entry)
-    message = "Added \(preset.name) to Apple Health."
+    try? persist([recipe] + presets.filter { $0.id != recipe.id })
+    UserDefaults.standard.set(recipe.id.uuidString, forKey: "RoburNutritionLastPreset")
+    message = "Added \(servings.formatted()) × \(preset.name)."
+    #if ROBUR_WIDGET || os(watchOS)
+    let trends = await WidgetHealthReader().readNutrition()
+    await WidgetOverviewStore.shared.updateNutrition(trends)
+    #endif
+    NotificationCenter.default.post(name: .roburNutritionLogged, object: nil)
+    WidgetCenter.shared.reloadAllTimelines()
   }
 }
 enum NutritionError: LocalizedError {
@@ -137,13 +146,14 @@ struct LogRoburNutritionIntent: AppIntent {
   static var title: LocalizedStringResource = "Log nutrition"
   static var description = IntentDescription("Log a saved nutrition serving. Configure presets and Health access in Robur first.")
   @Parameter(title: "Preset") var preset: NutritionPresetEntity
+  @Parameter(title: "Servings", default: 1) var servings: Double
   init() {}
   init(preset: NutritionPresetEntity) { self.preset = preset }
-  static var parameterSummary: some ParameterSummary { Summary("Log \(\.$preset)") }
+  static var parameterSummary: some ParameterSummary { Summary("Log \(\.$servings) servings of \(\.$preset)") }
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     guard let value = NutritionStore.readPresets().first(where: { $0.id == preset.id }) else { throw NutritionError.invalid }
-    try await NutritionStore.shared.log(value)
-    return .result(dialog: "Added \(value.name) to Apple Health.")
+    try await NutritionStore.shared.log(value, servings: servings)
+    return .result(dialog: "Added \(servings.formatted()) servings of \(value.name).")
   }
 }
 
@@ -175,4 +185,8 @@ struct CycleRoburNutritionIntent: AppIntent {
     if values.count > 1 { values.append(values.removeFirst()); try NutritionPresetStorage.write(JSONEncoder().encode(values)); WidgetCenter.shared.reloadAllTimelines() }
     return .result()
   }
+}
+
+extension Notification.Name {
+  static let roburNutritionLogged = Notification.Name("RoburNutritionLogged")
 }

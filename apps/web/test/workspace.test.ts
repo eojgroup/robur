@@ -5,6 +5,15 @@ import { scaledPoints, signalGroup, signalSummary, workspaceSeries } from "../sr
 const record:HealthRecord={id:"sample",kind:"daily",observedAt:"2026-12-06T12:00:00Z",data:{hrv:50}};
 const points:Point[]=Array.from({length:8},(_,index)=>({date:`2026-12-0${index+1}`,value:index===7?80:40,record}));
 describe("technical analysis workspace",()=>{
+ it("adds nutrition to the same chart without filling missing dates or confusing intake with expenditure",()=>{
+  const records:HealthRecord[]=[{...record,id:"food-1",data:{dietaryEnergyKcal:2000,proteinGrams:100,activeEnergyKcal:500}},
+    {...record,id:"food-2",observedAt:"2026-12-08T12:00:00Z",data:{proteinGrams:0}}];
+  const result=workspaceSeries(records,new Date("2026-12-08T20:00:00Z"));
+  expect(signalGroup("proteinGrams")).toBe("Nutrition");
+  expect(result.find(s=>s.key==="proteinGrams")?.points.map(p=>[p.date,p.value])).toEqual([["2026-12-06",100],["2026-12-08",0]]);
+  expect(result.find(s=>s.key==="dietaryEnergyKcal")?.points.map(p=>p.value)).toEqual([2000]);
+  expect(result.find(s=>s.key==="activeEnergyKcal")?.points.map(p=>p.value)).toEqual([500]);
+ });
  it("compares actual recorded readings and never carries values into an unobserved date",()=>{
   expect(signalSummary(points,"2026-12-08")).toMatchObject({change:40,baseline:40,baselineChange:40,variation:0,observations:7});
   expect(signalSummary(points,"2026-12-09").current).toBeUndefined();
