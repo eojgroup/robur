@@ -7,6 +7,7 @@ final class WorkoutRouteTests: XCTestCase {
     let workouts = (0..<200).map { index in WorkoutRecord(id: UUID().uuidString, start: now.addingTimeInterval(-Double(index + 1) * 3600), end: now, title: "Run", symbol: "figure.run", minutes: 30, distanceKm: nil, energyKcal: nil, averageHeartRate: nil, source: "Fixture") }
     let result = TrainingMapSelection.candidates(workouts + [workouts[0]], days: 7, now: now)
     XCTAssertEqual(result.count, 24)
+    XCTAssertEqual(TrainingMapSelection.scoped(workouts + [workouts[0]], days: 30, now: now).count, 200, "Map statistics retain the whole parent scope even though route reads are bounded")
     XCTAssertEqual(Set(result.map(\.id)).count, 24)
     XCTAssertEqual(result.first?.id, workouts[0].id)
     XCTAssertEqual(TrainingMapSelection.candidates(workouts, days: 1, now: now).count, 24)

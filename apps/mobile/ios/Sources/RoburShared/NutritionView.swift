@@ -5,6 +5,7 @@ struct NutritionView: View {
   @EnvironmentObject private var health: HealthKitClient
   #endif
   @StateObject private var store = NutritionStore.shared
+  @State private var servingPreset: NutritionPreset?
   @State private var draft: NutritionPreset?
   @State private var error: String?
   @State private var watchTrends: [WidgetMetricTrend] = []
@@ -35,7 +36,7 @@ struct NutritionView: View {
         Button("Connect nutrition", systemImage: "heart.text.square") {
           Task { do { try await store.authorize(); await refresh() } catch { self.error = error.localizedDescription } }
         }
-        DisclosureGroup("Health access & ingredients") {
+        NutritionDisclosure("Health access & ingredients") {
           Text("Tap + to log one serving. Use the menu for half or double servings. Saved presets also work with Siri, Shortcuts and the widget.").font(.caption)
           Text("Charts show approved Health energy, protein, carbohydrate and fat entries, including other apps. Missing data stays unknown; logged days may be incomplete.").font(.caption)
           Text("Creatine and ingredients are stored as food metadata; Health has no dedicated creatine nutrient. Presets sync with your paired iPhone or Watch.").font(.caption)
@@ -47,6 +48,13 @@ struct NutritionView: View {
       .refreshable { await refresh() }
       .onAppear { if let value = store.incoming { draft = value; store.incoming = nil } }
       .onChange(of: store.incoming) { _, value in if let value { draft = value; store.incoming = nil } }
+      .confirmationDialog("Serving options", isPresented: Binding(get: { servingPreset != nil }, set: { if !$0 { servingPreset = nil } })) {
+        if let preset = servingPreset {
+          Button("½ serving") { log(preset, servings: 0.5); servingPreset = nil }
+          Button("2 servings") { log(preset, servings: 2); servingPreset = nil }
+          Button("Edit preset") { draft = preset; servingPreset = nil }
+        }
+      }
       .sheet(item: $draft) { NutritionEditor(value: $0) }
       .alert("Nutrition", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("OK") { error = nil } } message: { Text(error ?? "") }
   }
@@ -63,11 +71,15 @@ struct NutritionView: View {
         }
       }.buttonStyle(.borderless).disabled(store.saving).accessibilityLabel("Log one serving of \(preset.name)")
       Spacer(minLength: 0)
+      #if os(watchOS)
+      Button { servingPreset = preset } label: { Image(systemName: "ellipsis.circle") }.disabled(store.saving).accessibilityLabel("Serving options for \(preset.name)")
+      #else
       Menu {
         Button("½ serving") { log(preset, servings: 0.5) }
         Button("2 servings") { log(preset, servings: 2) }
         Button("Edit preset", systemImage: "pencil") { draft = preset }
       } label: { Image(systemName: "ellipsis.circle").padding(5) }.disabled(store.saving).accessibilityLabel("Serving options for \(preset.name)")
+      #endif
     }
   }
   private func log(_ preset: NutritionPreset, servings: Double = 1) {

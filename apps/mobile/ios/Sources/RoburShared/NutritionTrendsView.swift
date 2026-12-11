@@ -22,7 +22,7 @@ struct NutritionTrendsView: View {
       Text("Today is partial · averages use logged prior dates · gaps ≠ zero intake")
         .font(.system(size: 9)).foregroundStyle(.secondary)
       if !compact {
-        DisclosureGroup("Personal goals") {
+        NutritionDisclosure("Personal goals") {
           goal("Energy · kcal/day", value: $energyGoal)
           goal("Protein · g/day", value: $proteinGoal)
           Text("Optional targets you choose. Zero means no target.").font(.caption2).foregroundStyle(.secondary)
@@ -72,5 +72,23 @@ struct NutritionSparkline: View {
         }
       }
     }.accessibilityLabel("Daily recorded totals. \(points.count) observed dates; missing dates stay empty.")
+  }
+}
+
+/// watchOS has neither DisclosureGroup nor pop-up menus.
+struct NutritionDisclosure<Content: View>: View {
+  let title: String
+  let content: Content
+  @State private var expanded = false
+  init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+  var body: some View {
+    #if os(watchOS)
+    VStack(alignment: .leading, spacing: 6) {
+      Button { expanded.toggle() } label: { Label(title, systemImage: expanded ? "chevron.up" : "chevron.down") }.buttonStyle(.plain)
+      if expanded { content }
+    }
+    #else
+    DisclosureGroup(title) { content }
+    #endif
   }
 }

@@ -294,7 +294,7 @@ struct TodayOverviewView: View {
           Button("Full range", systemImage: "xmark.circle") { self.selected = nil }.font(.caption2)
         }.padding(.horizontal, 6)
       }
-      TrainingMapOverview(workouts: workouts.filter { selected == nil || Calendar.current.isDate($0.start, inSameDayAs: selected!) }, embedded: true, previewTracks: previewRoutes)
+      TrainingMapOverview(workouts: workouts.filter { selected == nil || Calendar.current.isDate($0.start, inSameDayAs: selected!) }, embedded: true, onSelectDate: { selected = $0 }, previewTracks: previewRoutes)
     }
   }
   private var eventStrip: some View {

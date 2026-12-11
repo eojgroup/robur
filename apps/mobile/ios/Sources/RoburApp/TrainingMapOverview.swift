@@ -2,11 +2,14 @@ import MapKit
 import SwiftUI
 
 enum TrainingMapSelection {
-  static func candidates(_ workouts: [WorkoutRecord], days: Int?, now: Date = Date()) -> [WorkoutRecord] {
+  static func scoped(_ workouts: [WorkoutRecord], days: Int?, now: Date = Date()) -> [WorkoutRecord] {
     let cutoff = days.flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) } ?? .distantPast
     var seen = Set<String>()
-    return Array(workouts.filter { $0.start >= cutoff && $0.start <= now && UUID(uuidString: $0.id) != nil }
-      .sorted { $0.start > $1.start }.filter { seen.insert($0.id).inserted }.prefix(24))
+    return workouts.filter { $0.start >= cutoff && $0.start <= now && $0.end <= now && $0.end >= $0.start && $0.minutes.isFinite && $0.minutes > 0 && UUID(uuidString: $0.id) != nil }
+      .sorted { $0.start > $1.start }.filter { seen.insert($0.id.uppercased()).inserted }
+  }
+  static func candidates(_ workouts: [WorkoutRecord], days: Int?, now: Date = Date()) -> [WorkoutRecord] {
+    Array(scoped(workouts, days: days, now: now).prefix(24))
   }
 }
 private struct MappedTraining: Identifiable {
@@ -20,6 +23,7 @@ private struct MappedTraining: Identifiable {
 struct TrainingMapOverview: View {
   let workouts: [WorkoutRecord]
   var embedded = false
+  var onSelectDate: ((Date) -> Void)?
   private let isPreview: Bool
   @Environment(\.colorScheme) private var colorScheme
   @State private var days = 30
@@ -34,16 +38,18 @@ struct TrainingMapOverview: View {
   @State private var task: Task<Void, Never>?
   @State private var camera = MapCameraPosition.automatic
   @State private var detail: WorkoutRecord?
-  init(workouts: [WorkoutRecord], embedded: Bool = false, previewTracks: [String: WorkoutRouteTrack] = [:]) {
+  init(workouts: [WorkoutRecord], embedded: Bool = false, onSelectDate: ((Date) -> Void)? = nil, previewTracks: [String: WorkoutRouteTrack] = [:]) {
     self.workouts = workouts
     self.embedded = embedded
+    self.onSelectDate = onSelectDate
     self.isPreview = !previewTracks.isEmpty
     _routes = State(initialValue: workouts.compactMap { workout in previewTracks[workout.id].map { MappedTraining(workout: workout, track: $0) } })
   }
-  private var candidates: [WorkoutRecord] { TrainingMapSelection.candidates(workouts, days: embedded ? nil : days) }
+  private var scopedWorkouts: [WorkoutRecord] { TrainingMapSelection.scoped(workouts, days: embedded ? nil : days) }
+  private var candidates: [WorkoutRecord] { Array(visibleWorkouts.prefix(24)) }
   private var visible: [MappedTraining] { routes.filter { activity == nil || $0.workout.activityType == activity } }
-  private var visibleWorkouts: [WorkoutRecord] { candidates.filter { activity == nil || $0.activityType == activity } }
-  private var activities: [WorkoutActivity] { Array(Set(candidates.map(\.activityType))).sorted { $0.title < $1.title } }
+  private var visibleWorkouts: [WorkoutRecord] { scopedWorkouts.filter { activity == nil || $0.activityType == activity } }
+  private var activities: [WorkoutActivity] { Array(Set(scopedWorkouts.map(\.activityType))).sorted { $0.title < $1.title } }
   private var selected: MappedTraining? { visible.first { $0.id == selectedID } }
   var body: some View {
     layout.padding(embedded ? 4 : 12).background(RoburStyle.background).foregroundStyle(RoburStyle.ink).tint(RoburStyle.orange)
@@ -63,7 +69,7 @@ struct TrainingMapOverview: View {
       if !embedded { sessionTable }
       loadControls
       if let status { Text(status).font(.caption2).foregroundStyle(.secondary) }
-      Text("Up to 24 recent sessions · \(unreadable) without a readable route. Colours identify training type. Routes stay on this device; map tiles use Apple Maps.")
+      Text("Up to 24 recent matching routes · \(unreadable) without a readable route. Colours identify training type. Routes stay on this device; map tiles use Apple Maps.")
         .font(.system(size: embedded ? 8 : 10)).foregroundStyle(.secondary)
     }
   }
@@ -85,7 +91,7 @@ struct TrainingMapOverview: View {
     }
   }
   private func activityTitle(_ type: WorkoutActivity) -> String {
-    "\(type.title) \(candidates.filter { $0.activityType == type }.count)"
+    "\(type.title) \(scopedWorkouts.filter { $0.activityType == type }.count)"
   }
   private var statistics: some View {
     HStack(spacing: 14) {
@@ -120,7 +126,7 @@ struct TrainingMapOverview: View {
   }
   private func sessionRow(_ workout: WorkoutRecord) -> some View {
     let hasRoute = routes.contains { $0.id == workout.id }
-    return Button { if hasRoute { selectedID = workout.id } else { detail = workout } } label: {
+    return Button { if hasRoute { selectedID = workout.id; onSelectDate?(workout.start) } else { detail = workout } } label: {
       HStack {
         Circle().fill(color(workout.activityType)).frame(width: 6, height: 6)
         Text(workout.start, format: .dateTime.day().month()).frame(width: 54, alignment: .leading)
@@ -161,7 +167,7 @@ struct TrainingMapOverview: View {
           }
           if let first = route.track.points.first {
             Annotation(route.workout.activityType.title, coordinate: first.coordinate) {
-              Button { selectedID = route.id } label: {
+              Button { selectedID = route.id; onSelectDate?(route.workout.start) } label: {
                 Image(systemName: route.workout.activityType.symbol).font(.system(size: 12, weight: .semibold))
                   .padding(7).background(color(route.workout.activityType), in: Circle()).foregroundStyle(markerInk)
               }.buttonStyle(.plain).accessibilityLabel("Select \(route.workout.activityType.title), \(route.workout.start.formatted(date: .abbreviated, time: .omitted))")
@@ -198,7 +204,7 @@ struct TrainingMapOverview: View {
   private var markerInk: Color { colorScheme == .dark ? RoburStyle.navy : RoburStyle.beige }
   private func startLoading(force: Bool) {
     let forceRefresh = force
-    task?.cancel(); loading = true; status = nil; routes = []; examined = 0; unreadable = 0; selectedID = nil; activity = nil
+    task?.cancel(); loading = true; status = nil; routes = []; examined = 0; unreadable = 0; selectedID = nil
     let items = candidates, id = UUID(); loadID = id
     task = Task {
       defer { if loadID == id { loading = false; camera = .automatic } }
