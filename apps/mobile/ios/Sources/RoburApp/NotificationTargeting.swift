@@ -21,7 +21,7 @@ enum NotificationTargeting {
     let prior = unique.filter { $0.key < today && $0.key >= calendar.date(byAdding: .day, value: -30, to: today)! }.values
     func baseline(_ path: KeyPath<DailyHealthMetrics, Double?>) -> Double? {
       let values = prior.compactMap { $0[keyPath: path] }.filter { $0.isFinite && $0 > 0 && $0 <= 1e12 }
-      return values.count >= 7 ? values.reduce(0) { $0 + $1 / Double(values.count) } : nil
+      return values.count >= 7 ? values.reduce(0, +) / Double(values.count) : nil
     }
     let stamp = String(Int(today.timeIntervalSince1970))
     var result: [TargetedHealthInsight] = []
