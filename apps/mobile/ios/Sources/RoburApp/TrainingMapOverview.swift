@@ -19,6 +19,7 @@ private struct MappedTraining: Identifiable {
 @MainActor
 struct TrainingMapOverview: View {
   let workouts: [WorkoutRecord]
+  @Environment(\.colorScheme) private var colorScheme
   @State private var days = 30
   @State private var activity: WorkoutActivity?
   @State private var routes: [MappedTraining] = []
@@ -135,7 +136,7 @@ struct TrainingMapOverview: View {
         Button("Stop") { task?.cancel() }
       } else {
         Button(routes.isEmpty ? "Load recorded routes" : "Refresh routes", systemImage: "map") { startLoading() }
-          .buttonStyle(.borderedProminent).disabled(candidates.isEmpty)
+          .buttonStyle(.borderedProminent).foregroundStyle(markerInk).disabled(candidates.isEmpty)
         Spacer()
         Button("Fit all", systemImage: "arrow.up.left.and.arrow.down.right") { camera = .automatic }
           .labelStyle(.iconOnly).disabled(visible.isEmpty)
@@ -157,7 +158,7 @@ struct TrainingMapOverview: View {
             Annotation(route.workout.activityType.title, coordinate: first.coordinate) {
               Button { selectedID = route.id } label: {
                 Image(systemName: route.workout.activityType.symbol).font(.system(size: 12, weight: .semibold))
-                  .padding(7).background(color(route.workout.activityType), in: Circle()).foregroundStyle(RoburStyle.navy)
+                  .padding(7).background(color(route.workout.activityType), in: Circle()).foregroundStyle(markerInk)
               }.buttonStyle(.plain).accessibilityLabel("Select \(route.workout.activityType.title), \(route.workout.start.formatted(date: .abbreviated, time: .omitted))")
             }
           }
@@ -181,13 +182,15 @@ struct TrainingMapOverview: View {
   }
   private func color(_ type: WorkoutActivity) -> Color {
     switch type {
-    case .running: return MetricColors.color("endurance")
-    case .cycling: return MetricColors.color("hrv")
+    case .running: return RoburStyle.orange
+    case .cycling: return RoburStyle.green
     case .walking, .hiking: return MetricColors.color("mobility")
     case .swimming, .rowing: return MetricColors.color("cardio")
+    case .functionalStrength, .traditionalStrength: return RoburStyle.blue
     default: return MetricColors.training(type.category)
     }
   }
+  private var markerInk: Color { colorScheme == .dark ? RoburStyle.navy : RoburStyle.beige }
   private func startLoading() {
     task?.cancel(); loading = true; status = nil; routes = []; examined = 0; unreadable = 0; selectedID = nil; activity = nil
     let items = candidates

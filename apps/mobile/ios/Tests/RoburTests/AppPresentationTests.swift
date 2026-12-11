@@ -130,7 +130,7 @@ final class AppPresentationTests: XCTestCase {
         window.makeKeyAndVisible()
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
-        try await Task.sleep(nanoseconds: (name == "overview" || name.hasPrefix("today")) ? 1_500_000_000 : 600_000_000)
+        try await Task.sleep(nanoseconds: (name == "overview" || name.hasPrefix("today") || name == "training-map") ? 1_500_000_000 : 600_000_000)
         var rendered = false
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
           rendered = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
