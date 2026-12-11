@@ -178,7 +178,7 @@ jobs:
           retention-days: 14
 
   testflight:
-    name: Archive and distribute to TestFlight
+    name: Archive and upload Apple build
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.distribute_to_testflight == true))
     needs: build
     # Archive on Intel to avoid ARM runner acquisition failures. Simulator tests
@@ -186,6 +186,8 @@ jobs:
     runs-on: macos-15-intel
     environment: production
     timeout-minutes: 60
+    outputs:
+      build_number: ${{ steps.signing.outputs.build_number }}
     env:
       APP_BUNDLE_ID: com.eojgroup.robur
       APP_STORE_CONNECT_APP_ID: ${{ vars.APP_STORE_CONNECT_APP_ID }}
@@ -248,6 +250,7 @@ jobs:
           build_minor=$(((build_ordinal / 100) % 100))
           build_patch=$((build_ordinal % 100))
           echo "APP_BUILD_NUMBER=${build_major}.${build_minor}.${build_patch}" >> "$GITHUB_ENV"
+          echo "build_number=${build_major}.${build_minor}.${build_patch}" >> "$GITHUB_OUTPUT"
 
       - name: Install direct-signing project dependency
         run: gem install xcodeproj --version 1.27.0 --no-document
@@ -353,14 +356,6 @@ jobs:
             exit 1
           fi
 
-      - name: Assign the preconfigured TestFlight group
-        run: ruby apps/mobile/ios/distribute_testflight.rb
-
-      - name: Record TestFlight release
-        run: |
-          echo "Released Robur build $APP_BUILD_NUMBER to $TESTFLIGHT_GROUP_NAME." >> "$GITHUB_STEP_SUMMARY"
-          echo "App Store Connect: https://appstoreconnect.apple.com/apps/$APP_STORE_CONNECT_APP_ID/testflight" >> "$GITHUB_STEP_SUMMARY"
-
       - name: Upload archive diagnostics
         if: always()
         uses: actions/upload-artifact@v7
@@ -383,16 +378,47 @@ jobs:
           rm -f "$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
           rm -rf "$RUNNER_TEMP/robur-signing"
 
+  delivery:
+    name: Wait for Apple processing and distribute
+    needs: testflight
+    if: needs.testflight.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: production
+    env:
+      APP_BUNDLE_ID: com.eojgroup.robur
+      APP_BUILD_NUMBER: ${{ needs.testflight.outputs.build_number }}
+      APP_STORE_CONNECT_APP_ID: ${{ vars.APP_STORE_CONNECT_APP_ID }}
+      TESTFLIGHT_GROUP_NAME: ${{ vars.TESTFLIGHT_GROUP_NAME }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY_P8: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare temporary App Store key
+        run: |
+          umask 077
+          printf '%s\n' "$APP_STORE_CONNECT_PRIVATE_KEY_P8" > "$RUNNER_TEMP/robur-delivery.p8"
+          echo "APP_STORE_CONNECT_PRIVATE_KEY_PATH=$RUNNER_TEMP/robur-delivery.p8" >> "$GITHUB_ENV"
+      - name: Assign the preconfigured TestFlight group
+        run: ruby apps/mobile/ios/distribute_testflight.rb
+      - name: Record TestFlight release
+        run: echo "Released Robur build $APP_BUILD_NUMBER to $TESTFLIGHT_GROUP_NAME." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove temporary App Store key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/robur-delivery.p8"
+
   notify-repair:
     name: Queue trusted CI repair diagnosis
     if: >-
       always() &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      (needs.build.result == 'failure' || needs.testflight.result == 'failure')
+      (needs.build.result == 'failure' || needs.testflight.result == 'failure' || needs.delivery.result == 'failure')
     needs:
       - build
       - testflight
+      - delivery
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

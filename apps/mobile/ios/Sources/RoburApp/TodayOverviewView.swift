@@ -34,6 +34,7 @@ struct TodayOverviewView: View {
   @State private var draft: PlanEntry?
   @State private var detail: WorkoutRecord?
   @State private var routeWorkout: WorkoutRecord?
+  @State private var showTrainingMap = false
   @State private var updating = false
   @State private var calculationID = UUID()
   @State private var initialCacheRead = false
@@ -52,6 +53,7 @@ struct TodayOverviewView: View {
       .sheet(item: $draft) { TrainingPlanEditor(entry: $0, store: .shared, isNew: true) }
       .sheet(item: $detail) { WorkoutDetailView(workout: $0) }
       .sheet(item: $routeWorkout) { workout in NavigationStack { WorkoutRouteView(workout: workout) } }
+      .sheet(isPresented: $showTrainingMap) { NavigationStack { TrainingMapOverview(workouts: workouts) } }
   }
   private var observedWorkspace: some View {
     workspace
@@ -60,7 +62,7 @@ struct TodayOverviewView: View {
       .task(id: plotKey) { await prepareChart() }
       .onChange(of: health.historyRange) { _, _ in selected = nil; Task { await updateData() } }
       .onChange(of: requestedInspector, initial: true) { _, value in
-        if let target = AnalysisPanel(rawValue: value) { panel = target; requestedInspector = "" }
+        if let target = AnalysisPanel(rawValue: value) { panel = target; if target == .map { showTrainingMap = true }; requestedInspector = "" }
       }
       .onChange(of: cloud.accountID) { _, _ in overview = nil; readings = [:]; signals = [] }
   }
@@ -279,9 +281,10 @@ struct TodayOverviewView: View {
   private var mapInspector: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
-        Text("WORKOUT ROUTES").font(.caption2.monospaced().weight(.semibold))
-        Text("Choose a session to read its route from Apple Health. Route coordinates stay on this device.").font(.caption).foregroundStyle(.secondary)
-        ForEach(workouts.filter { $0.activityType.category == .endurance }.prefix(30)) { workout in
+        Text("TRAINING GEOGRAPHY").font(.caption2.monospaced().weight(.semibold))
+        Button("Open training map overview", systemImage: "map.fill") { showTrainingMap = true }.buttonStyle(.borderedProminent)
+        Text("Compare routes and training types, filter the period, then inspect a session. Coordinates stay on this device.").font(.caption).foregroundStyle(.secondary)
+        ForEach(workouts.prefix(30)) { workout in
           Button { routeWorkout = workout } label: { sessionRow(workout) }.buttonStyle(.plain)
         }
         if workouts.isEmpty { Text("Load workout history to explore recorded routes.").font(.caption).foregroundStyle(.secondary) }

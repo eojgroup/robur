@@ -1,0 +1,187 @@
+import MapKit
+import SwiftUI
+
+enum TrainingMapSelection {
+  static func candidates(_ workouts: [WorkoutRecord], days: Int, now: Date = Date()) -> [WorkoutRecord] {
+    let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
+    var seen = Set<String>()
+    return Array(workouts.filter { $0.start >= cutoff && $0.start <= now && UUID(uuidString: $0.id) != nil }
+      .sorted { $0.start > $1.start }.filter { seen.insert($0.id).inserted }.prefix(24))
+  }
+}
+private struct MappedTraining: Identifiable {
+  let workout: WorkoutRecord
+  let track: WorkoutRouteTrack
+  var id: String { workout.id }
+}
+
+/// A bounded, explicit Health read. Coordinates remain in memory on this device.
+@MainActor
+struct TrainingMapOverview: View {
+  let workouts: [WorkoutRecord]
+  @State private var days = 30
+  @State private var activity: WorkoutActivity?
+  @State private var routes: [MappedTraining] = []
+  @State private var loading = false
+  @State private var examined = 0
+  @State private var unreadable = 0
+  @State private var status: String?
+  @State private var selectedID: String?
+  @State private var task: Task<Void, Never>?
+  @State private var camera = MapCameraPosition.automatic
+  @State private var detail: WorkoutRecord?
+  init(workouts: [WorkoutRecord], previewTracks: [String: WorkoutRouteTrack] = [:]) {
+    self.workouts = workouts
+    _routes = State(initialValue: workouts.compactMap { workout in previewTracks[workout.id].map { MappedTraining(workout: workout, track: $0) } })
+  }
+  private var candidates: [WorkoutRecord] { TrainingMapSelection.candidates(workouts, days: days) }
+  private var visible: [MappedTraining] { routes.filter { activity == nil || $0.workout.activityType == activity } }
+  private var visibleWorkouts: [WorkoutRecord] { candidates.filter { activity == nil || $0.activityType == activity } }
+  private var activities: [WorkoutActivity] { Array(Set(candidates.map(\.activityType))).sorted { $0.title < $1.title } }
+  private var selected: MappedTraining? { visible.first { $0.id == selectedID } }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      HStack {
+        Image("BrandMark").resizable().frame(width: 24, height: 24).clipShape(RoundedRectangle(cornerRadius: 5))
+        Text("TRAINING / GEOGRAPHY").font(.caption.monospaced().weight(.semibold))
+        Spacer()
+        Picker("Period", selection: $days) { Text("7D").tag(7); Text("30D").tag(30); Text("90D").tag(90) }.pickerStyle(.segmented).frame(maxWidth: 180).disabled(loading)
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 6) {
+          filter("All", value: nil)
+          ForEach(activities) { type in filter("\(type.title) \(candidates.filter { $0.activityType == type }.count)", value: type) }
+        }
+      }
+      HStack(spacing: 14) {
+        reading("SESSIONS", "\(visibleWorkouts.count)")
+        reading("ROUTES", "\(visible.count)")
+        reading("TRAINING MIN", "\(Int(visibleWorkouts.reduce(0) { $0 + $1.minutes }))")
+        Spacer(minLength: 0)
+      }
+      map.frame(minHeight: 180, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 10))
+      if let selected {
+        Button { detail = selected.workout } label: {
+          HStack {
+            Image(systemName: selected.workout.activityType.symbol).foregroundStyle(color(selected.workout.activityType))
+            Text(selected.workout.activityType.title).font(.subheadline.weight(.semibold))
+            Text(selected.workout.start, format: .dateTime.day().month()).font(.caption)
+            Spacer()
+            Text("\(Int(selected.workout.minutes))m").font(.caption.monospaced())
+            Image(systemName: "arrow.up.right")
+          }.padding(9).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+        }.buttonStyle(.plain).accessibilityLabel("Open selected workout details")
+      }
+      if !visibleWorkouts.isEmpty {
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(visibleWorkouts) { workout in
+              Button { if routes.contains(where: { $0.id == workout.id }) { selectedID = workout.id } else { detail = workout } } label: {
+                HStack {
+                  Circle().fill(color(workout.activityType)).frame(width: 6, height: 6)
+                  Text(workout.start, format: .dateTime.day().month()).frame(width: 54, alignment: .leading)
+                  Text(workout.activityType.title).lineLimit(1)
+                  Spacer()
+                  Text("\(Int(workout.minutes))m").monospacedDigit()
+                  Image(systemName: routes.contains(where: { $0.id == workout.id }) ? "map.fill" : "arrow.up.right").accessibilityLabel(routes.contains(where: { $0.id == workout.id }) ? "Route loaded" : "Open workout")
+                }.font(.caption).padding(.vertical, 7).padding(.horizontal, 4)
+                  .background(selectedID == workout.id ? RoburStyle.orange.opacity(0.12) : .clear)
+              }.buttonStyle(.plain)
+            }
+          }
+        }.frame(maxHeight: 125)
+      }
+      HStack {
+        if loading {
+          ProgressView().controlSize(.small)
+          Text("\(examined)/\(candidates.count) sessions read").font(.caption.monospaced())
+          Spacer()
+          Button("Stop") { task?.cancel() }
+        } else {
+          Button(routes.isEmpty ? "Load recorded routes" : "Refresh routes", systemImage: "map") { startLoading() }.buttonStyle(.borderedProminent).disabled(candidates.isEmpty)
+          Spacer()
+          Button("Fit all", systemImage: "arrow.up.left.and.arrow.down.right") { camera = .automatic }.labelStyle(.iconOnly).disabled(visible.isEmpty)
+        }
+      }
+      if let status { Text(status).font(.caption2).foregroundStyle(.secondary) }
+      Text("Up to 24 recent sessions · \(unreadable) without a readable route. Colours identify training type. Routes stay on this device; map tiles use Apple Maps.")
+        .font(.system(size: 10)).foregroundStyle(.secondary)
+    }.padding(12).background(RoburStyle.background).foregroundStyle(RoburStyle.ink).tint(RoburStyle.orange)
+      .navigationTitle("Training map").navigationBarTitleDisplayMode(.inline)
+      .onChange(of: days) { _, _ in routes = []; examined = 0; unreadable = 0; status = "Load routes for the selected period."; activity = nil; selectedID = nil }
+      .onChange(of: activity) { _, _ in selectedID = nil; camera = .automatic }
+      .onDisappear { task?.cancel() }
+      .sheet(item: $detail) { NavigationStack { WorkoutDetailView(workout: $0) } }
+  }
+  @ViewBuilder private var map: some View {
+    if visible.isEmpty {
+      ContentUnavailableView("Training geography", systemImage: "map", description: Text(routes.isEmpty ? "Load routes recorded in Apple Health to compare where and how you train." : "No mapped sessions match this training type."))
+        .background(RoburStyle.surface)
+    } else {
+      Map(position: $camera) {
+        ForEach(visible) { route in
+          ForEach(route.track.segments.filter { $0.points.count >= 2 }) { segment in
+            MapPolyline(coordinates: segment.points.map(\.coordinate))
+              .stroke(color(route.workout.activityType).opacity(selectedID == nil || selectedID == route.id ? 0.9 : 0.25), lineWidth: selectedID == route.id ? 5 : 3)
+          }
+          if let first = route.track.points.first {
+            Annotation(route.workout.activityType.title, coordinate: first.coordinate) {
+              Button { selectedID = route.id } label: {
+                Image(systemName: route.workout.activityType.symbol).font(.system(size: 12, weight: .semibold))
+                  .padding(7).background(color(route.workout.activityType), in: Circle()).foregroundStyle(RoburStyle.navy)
+              }.buttonStyle(.plain).accessibilityLabel("Select \(route.workout.activityType.title), \(route.workout.start.formatted(date: .abbreviated, time: .omitted))")
+            }
+          }
+        }
+      }.mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+        .mapControls { MapCompass(); MapScaleView() }
+        .accessibilityLabel("Overview of recorded training routes, coloured by activity type")
+    }
+  }
+  private func filter(_ title: String, value: WorkoutActivity?) -> some View {
+    Button { activity = value } label: {
+      HStack(spacing: 4) {
+        if let value { Circle().fill(color(value)).frame(width: 6, height: 6) }
+        Text(title)
+      }.font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 7)
+        .background(activity == value ? RoburStyle.orange.opacity(0.18) : RoburStyle.surface, in: Capsule())
+    }.buttonStyle(.plain).accessibilityAddTraits(activity == value ? [.isSelected] : [])
+  }
+  private func reading(_ title: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 1) { Text(title).font(.system(size: 8, design: .monospaced)).foregroundStyle(.secondary); Text(value).font(.title3.monospaced().weight(.semibold)) }
+  }
+  private func color(_ type: WorkoutActivity) -> Color {
+    switch type {
+    case .running: return MetricColors.color("endurance")
+    case .cycling: return MetricColors.color("hrv")
+    case .walking, .hiking: return MetricColors.color("mobility")
+    case .swimming, .rowing: return MetricColors.color("cardio")
+    default: return MetricColors.training(type.category)
+    }
+  }
+  private func startLoading() {
+    task?.cancel(); loading = true; status = nil; routes = []; examined = 0; unreadable = 0; selectedID = nil; activity = nil
+    let items = candidates
+    task = Task {
+      defer { loading = false; camera = .automatic }
+      do {
+        try await WorkoutRouteReader.shared.authorize()
+        let deadline = Date().addingTimeInterval(90)
+        for workout in items {
+          try Task.checkCancellation()
+          if Date() >= deadline { status = "Stopped at the time limit. Loaded routes remain available."; break }
+          do {
+            let result = try await WorkoutRouteReader.shared.read(workoutID: workout.id, requestAccess: false)
+            try Task.checkCancellation()
+            if result.points.count >= 2 {
+              routes.append(.init(workout: workout, track: .init(points: RoutePointBounds.downsample(result.points, limit: 800), truncated: result.truncated)))
+            } else { unreadable += 1 }
+          } catch is CancellationError { throw CancellationError() }
+          catch { unreadable += 1; status = "Some routes could not be read. You can retry without reloading other app data." }
+          examined += 1
+        }
+      } catch is CancellationError { status = "Loading stopped. Already loaded routes remain available." }
+      catch { status = error.localizedDescription }
+    }
+  }
+}

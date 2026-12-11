@@ -29,11 +29,15 @@ actor WorkoutRouteReader {
   static let shared = WorkoutRouteReader()
   private let store = HKHealthStore()
   private var cache: [String: WorkoutRouteTrack] = [:]
-  func read(workoutID: String, force: Bool = false) async throws -> WorkoutRouteTrack {
+  func authorize() async throws {
+    guard HKHealthStore.isHealthDataAvailable() else { return }
+    try await store.requestAuthorization(toShare: [], read: [HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
+  }
+  func read(workoutID: String, force: Bool = false, requestAccess: Bool = true) async throws -> WorkoutRouteTrack {
     if !force, let cached = cache[workoutID] { return cached }
     guard HKHealthStore.isHealthDataAvailable(), let id = UUID(uuidString: workoutID) else { return .init(points: [], truncated: false) }
     let routeType = HKSeriesType.workoutRoute()
-    try await store.requestAuthorization(toShare: [], read: [HKObjectType.workoutType(), routeType])
+    if requestAccess { try await authorize() }
     try Task.checkCancellation()
     let workouts = try await samples(type: .workoutType(), predicate: HKQuery.predicateForObject(with: id), limit: 1)
     guard let workout = workouts.first as? HKWorkout else { return .init(points: [], truncated: false) }
@@ -55,22 +59,26 @@ actor WorkoutRouteReader {
   }
   private func samples(type: HKSampleType, predicate: NSPredicate, limit: Int) async throws -> [HKSample] {
     let store = store
-    return try await withCheckedThrowingContinuation { continuation in
+    let cancellation = RouteQueryCancellation()
+    return try await withTaskCancellationHandler { try await withCheckedThrowingContinuation { continuation in
       let gate = HealthQueryCompletionGate()
       let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: limit, sortDescriptors: nil) { _, samples, error in
         guard gate.claim() else { return }
         if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: samples ?? []) }
       }
-      store.execute(query)
+      cancellation.start(query, store: store) {
+        guard gate.claim() else { return }; continuation.resume(throwing: CancellationError())
+      }
       DispatchQueue.global().asyncAfter(deadline: .now() + 20) {
         guard gate.claim() else { return }; store.stop(query)
         continuation.resume(throwing: NSError(domain: "Robur.Route", code: 1, userInfo: [NSLocalizedDescriptionKey: "The route did not finish loading. Retry when Health is available."]))
       }
-    }
+    } } onCancel: { cancellation.cancel() }
   }
   private func locations(_ route: HKWorkoutRoute) async throws -> WorkoutRouteTrack {
     let store = store
-    return try await withCheckedThrowingContinuation { continuation in
+    let cancellation = RouteQueryCancellation()
+    return try await withTaskCancellationHandler { try await withCheckedThrowingContinuation { continuation in
       let accumulator = RouteAccumulator()
       let query = HKWorkoutRouteQuery(route: route) { query, locations, done, error in
         if let error {
@@ -83,12 +91,31 @@ actor WorkoutRouteReader {
           continuation.resume(returning: result)
         }
       }
-      store.execute(query)
+      cancellation.start(query, store: store) {
+        if accumulator.complete() { continuation.resume(throwing: CancellationError()) }
+      }
       DispatchQueue.global().asyncAfter(deadline: .now() + 25) {
         guard accumulator.complete() else { return }; store.stop(query)
         continuation.resume(throwing: NSError(domain: "Robur.Route", code: 2, userInfo: [NSLocalizedDescriptionKey: "Route loading timed out. Other app data remains available."]))
       }
-    }
+    } } onCancel: { cancellation.cancel() }
+  }
+}
+
+private final class RouteQueryCancellation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+  private var action: (() -> Void)?
+  func start(_ query: HKQuery, store: HKHealthStore, onCancel: @escaping () -> Void) {
+    lock.lock()
+    if cancelled { lock.unlock(); onCancel(); return }
+    action = { store.stop(query); onCancel() }
+    store.execute(query)
+    lock.unlock()
+  }
+  func cancel() {
+    lock.lock(); cancelled = true; let action = action; self.action = nil; lock.unlock()
+    action?()
   }
 }
 

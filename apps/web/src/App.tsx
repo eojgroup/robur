@@ -22,7 +22,7 @@ async function request<T>(path: string, token?: string, options: RequestInit = {
   return response.status === 204 ? undefined as T : await response.json() as T;
 }
 
-function Brand() { return <a className="brand" href="/"><span className="brandMark"><Activity size={27} strokeWidth={2.1} /></span><span>Robur<span className="brandSub">Health & training</span></span></a>; }
+function Brand() { return <a className="brand" href="/"><span className="brandMark"><img src="/robur-mark.svg" alt="" width={32} height={32} /></span><span>Robur<span className="brandSub">Training intelligence</span></span></a>; }
 function GoogleSignIn({ clientId, onToken }: { clientId: string; onToken(token: string): void }) {
   const element = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string>();

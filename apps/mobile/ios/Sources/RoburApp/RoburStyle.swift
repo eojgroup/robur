@@ -163,6 +163,7 @@ struct RoburRootView: View {
         recorder.presentationRequested = true
       }
       else if url.host == "today" { selectedTab = 0 }
+      else if url.host == "map" { UserDefaults.standard.set("Map", forKey: "RoburRequestedInspector"); selectedTab = 0 }
       else if url.host == "progress" { selectedTab = 0 }
       else if url.host == "muscles" {
         UserDefaults.standard.set("Muscles", forKey: "RoburRequestedInspector"); selectedTab = 0

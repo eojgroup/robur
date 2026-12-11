@@ -80,6 +80,20 @@ final class AppPresentationTests: XCTestCase {
     ]
     await planner.reconcile()
     await planner.loadCalendarEvents(in: Calendar.current.dateInterval(of: .weekOfYear, for: now)!)
+    let mapWorkouts = workouts.prefix(4).map { workout -> WorkoutRecord in
+      var value = WorkoutRecord(id: UUID().uuidString, start: workout.start, end: workout.end, title: workout.title,
+        symbol: workout.symbol, minutes: workout.minutes, distanceKm: workout.distanceKm, energyKcal: nil, averageHeartRate: nil, source: "Synthetic map preview")
+      value.activityType = workout.activityType
+      return value
+    }
+    let mapTracks = Dictionary(uniqueKeysWithValues: mapWorkouts.enumerated().map { index, workout in
+      (workout.id, WorkoutRouteTrack(points: (0..<40).map { point in
+        let angle = Double(point) / 39 * Double.pi * 2
+        return WorkoutRoutePoint(latitude: 59.33 + Double(index) * 0.006 + sin(angle) * 0.005,
+          longitude: 18.06 + Double(index) * 0.008 + cos(angle) * 0.008,
+          date: workout.start.addingTimeInterval(Double(point) * 60))
+      }, truncated: false))
+    })
     let screens: [(String, AnyView)] = [
       ("workouts", AnyView(NavigationStack { WorkoutHistoryView() })),
       ("today", AnyView(TodayOverviewView())),
@@ -92,6 +106,7 @@ final class AppPresentationTests: XCTestCase {
       ("plan-strength", AnyView(TrainingPlanEditor(entry: planner.entries[0], store: planner))),
       ("record", AnyView(WorkoutCaptureView())),
       ("nutrition", AnyView(NavigationStack { NutritionView() })),
+      ("training-map", AnyView(NavigationStack { TrainingMapOverview(workouts: mapWorkouts, previewTracks: mapTracks) })),
       ("review", AnyView(WorkoutReviewEditor(workout: workouts[0]))),
       ("review-cardio", AnyView(WorkoutReviewEditor(workout: workouts[1]))),
       ("review-sport", AnyView(WorkoutReviewEditor(workout: workouts[3])))

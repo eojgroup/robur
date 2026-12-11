@@ -1,0 +1,48 @@
+name: Inspect or finish an existing Apple upload
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: Exact existing build number; this workflow never rebuilds or uploads
+        required: true
+        type: string
+      mode:
+        description: Inspect status or finish the existing TestFlight distribution
+        required: true
+        type: choice
+        options: [inspect, distribute]
+        default: inspect
+permissions:
+  contents: read
+jobs:
+  delivery:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: production
+    env:
+      APP_BUNDLE_ID: com.eojgroup.robur
+      APP_BUILD_NUMBER: ${{ inputs.build_number }}
+      DELIVERY_MODE: ${{ inputs.mode }}
+      APP_STORE_CONNECT_APP_ID: ${{ vars.APP_STORE_CONNECT_APP_ID }}
+      TESTFLIGHT_GROUP_NAME: ${{ vars.TESTFLIGHT_GROUP_NAME }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY_P8: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare temporary App Store key
+        run: |
+          umask 077
+          printf '%s\n' "$APP_STORE_CONNECT_PRIVATE_KEY_P8" > "$RUNNER_TEMP/robur-delivery.p8"
+          echo "APP_STORE_CONNECT_PRIVATE_KEY_PATH=$RUNNER_TEMP/robur-delivery.p8" >> "$GITHUB_ENV"
+      - name: Inspect or distribute exact existing build
+        run: |
+          if [[ "$DELIVERY_MODE" == "inspect" ]]; then
+            ruby apps/mobile/ios/distribute_testflight.rb --status
+          else
+            ruby apps/mobile/ios/distribute_testflight.rb
+          fi
+      - name: Remove temporary App Store key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/robur-delivery.p8"

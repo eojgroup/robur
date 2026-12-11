@@ -72,6 +72,16 @@ if ARGV.include?("--preflight")
   exit 0
 end
 
+if ARGV.include?("--status")
+  begin
+    build = TestFlightBuildWaiter.new(requester: ->(path) { request_json(:get, path, token) }).wait(app_id: app_store_connect_app_id, build_number: build_number, attempts: 1)
+    puts "Build #{build_number} is #{build.dig('attributes', 'processingState')}. No distribution changed."
+  rescue TestFlightBuildWaiter::ProcessingError => error
+    puts error.message
+  end
+  exit 0
+end
+
 begin
   build = TestFlightBuildWaiter.new(requester: lambda { |path|
     refreshed_token = app_store_connect_jwt(key_id: key_id, issuer_id: issuer_id, private_key_path: private_key_path)

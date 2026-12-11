@@ -120,6 +120,9 @@ private struct RoburAnalyticsWidgetView: View {
           Link(destination: URL(string: "robur://workout?action=pause")!) { Image(systemName: "pause") }.accessibilityLabel("Pause workout")
           Link(destination: URL(string: "robur://workout?action=resume")!) { Image(systemName: "play") }.accessibilityLabel("Resume workout")
           Link(destination: URL(string: "robur://nutrition")!) { Image(systemName: "fork.knife") }.accessibilityLabel("All nutrition presets")
+          #if os(iOS)
+          Link(destination: URL(string: "robur://map")!) { Image(systemName: "map") }.accessibilityLabel("Training map overview")
+          #endif
         }
       }.font(.system(size: 10)).buttonStyle(.bordered).tint(orange).controlSize(.mini)
     } else { Link("Open Robur actions ↗", destination: URL(string: "robur://nutrition")!) }

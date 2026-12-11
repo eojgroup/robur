@@ -36,6 +36,12 @@ then sign, archive, export, upload, wait for Apple processing, and deliver to
 `Robur Test Group`. PRs compile/test only. A successful compile alone does not
 count as a release: missing credentials fail the TestFlight job.
 
+Apple processing and group assignment now run on Linux after the macOS archive
+job finishes. To inspect an accepted upload or retry only its distribution, use
+`Inspect or finish an existing Apple upload` with the exact build number. This
+does not rebuild or upload another IPA. An `AWAITING_UPLOAD` status is not a
+completed TestFlight release, even if altool reported a successful transfer.
+
 ## Verified release status
 
 [GitHub run 41354317014](https://github.com/eojgroup/robur/actions/runs/41354317014)
