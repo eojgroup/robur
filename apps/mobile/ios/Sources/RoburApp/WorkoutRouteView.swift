@@ -34,6 +34,7 @@ actor WorkoutRouteReader {
     try await store.requestAuthorization(toShare: [], read: [HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
   }
   func read(workoutID: String, force: Bool = false, requestAccess: Bool = true) async throws -> WorkoutRouteTrack {
+    if force { cache.removeValue(forKey: workoutID) }
     if !force, let cached = cache[workoutID] { return cached }
     guard HKHealthStore.isHealthDataAvailable(), let id = UUID(uuidString: workoutID) else { return .init(points: [], truncated: false) }
     let routeType = HKSeriesType.workoutRoute()
@@ -54,7 +55,7 @@ actor WorkoutRouteReader {
     }
     let result = WorkoutRouteTrack(points: points.sorted { $0.date < $1.date }, truncated: truncated)
     if cache.count >= 8 { cache.removeAll() }
-    cache[workoutID] = result
+    if !result.points.isEmpty { cache[workoutID] = result }
     return result
   }
   private func samples(type: HKSampleType, predicate: NSPredicate, limit: Int) async throws -> [HKSample] {

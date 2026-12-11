@@ -192,6 +192,7 @@ struct TrainingMapOverview: View {
   }
   private var markerInk: Color { colorScheme == .dark ? RoburStyle.navy : RoburStyle.beige }
   private func startLoading() {
+    let forceRefresh = !routes.isEmpty || examined > 0
     task?.cancel(); loading = true; status = nil; routes = []; examined = 0; unreadable = 0; selectedID = nil; activity = nil
     let items = candidates
     task = Task {
@@ -203,7 +204,7 @@ struct TrainingMapOverview: View {
           try Task.checkCancellation()
           if Date() >= deadline { status = "Stopped at the time limit. Loaded routes remain available."; break }
           do {
-            let result = try await WorkoutRouteReader.shared.read(workoutID: workout.id, requestAccess: false)
+            let result = try await WorkoutRouteReader.shared.read(workoutID: workout.id, force: forceRefresh, requestAccess: false)
             try Task.checkCancellation()
             if result.points.count >= 2 {
               routes.append(.init(workout: workout, track: .init(points: RoutePointBounds.downsample(result.points, limit: 800), truncated: result.truncated)))
