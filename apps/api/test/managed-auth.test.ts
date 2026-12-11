@@ -21,7 +21,7 @@ async function fixture(){
   const body=new URLSearchParams(String(init?.body));expect(body.get("code_verifier")?.length).toBeGreaterThanOrEqual(43);
   return new Response(JSON.stringify({id_token:await signed({sub:"managed-person",sid:"session-1",nonce,...tokenChanges})}));
  });
- const app=createServer({port:0,corsOrigin:"",oidcIssuer:issuer,oidcClientId:clientId,publicBaseUrl:"http://localhost"},store,async token=>{
+ const app=createServer({port:0,corsOrigin:"",oidcIssuer:issuer,oidcClientId:clientId,publicBaseUrl:"http://localhost",googleWebClientId:"legacy-google",appleWebClientId:"legacy-apple"},store,async token=>{
   if(token==="google-a"||token==="google-b")return {ownerId:token,kind:"google"};
   const p=await store.authenticateDevice(tokenHash(token));if(!p)throw new HttpError(401,"Invalid session");return p;
  },broker);
@@ -39,6 +39,13 @@ async function fixture(){
  return {store,request,begin,callback,extractCookie,changeToken:(changes:Record<string,unknown>)=>{tokenChanges=changes;}};
 }
 describe("managed Robur accounts",()=>{
+ it("advertises only the broker on managed deployments and preserves validated device pairing",async()=>{
+  const f=await fixture();
+  expect(await (await f.request("/api/config")).json()).toMatchObject({managedAccounts:true,googleWebClientId:null,appleWebClientId:null,signInUrl:"/api/auth/oidc/start"});
+  const state="75FA0397-CE90-40B5-A137-AC660C65BBF6";
+  expect((await f.callback(await f.begin(`/api/auth/oidc/start?connect=${state}`))).headers.get("location")).toBe(`/connect?state=${state}`);
+  expect((await f.callback(await f.begin("/api/auth/oidc/start?connect=https://evil.example"))).headers.get("location")).toBe("/");
+ });
  it("takes briefing addresses only from verified identity claims",async()=>{
   const f=await fixture();f.changeToken({email:"athlete@example.com",email_verified:true});
   const response=await f.callback(await f.begin()),cookie=f.extractCookie(response,"robur_session");

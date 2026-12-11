@@ -89,6 +89,8 @@ export function registerManagedAccounts(app:Express,config:ApiConfig,store:Fitne
     try {
       limit(req);const identity=requireBroker();
       let initial:Record<string,unknown>={};
+      // Only a validated pairing state may return to the connect page.
+      if (typeof req.query.connect === "string" && /^[0-9a-f-]{36}$/i.test(req.query.connect)) initial.connectState = req.query.connect;
       if(req.query.ticket!==undefined){initial=await store.takeFlow(text(req.query.ticket,"ticket",100))??{};if(initial.kind!=="start")throw new HttpError(401,"Account sign-in request expired.");}
       if(typeof initial.linkCookie==="string") {
         if(cookie(req,cookieName(config,"link"))!==initial.linkCookie)throw new HttpError(401,"Open this account link in the browser that requested it.");
@@ -118,7 +120,7 @@ export function registerManagedAccounts(app:Express,config:ApiConfig,store:Fitne
       const name=typeof claims.name==="string"?claims.name:claims.preferred_username;
       if(!profile.displayName&&typeof name==="string")await store.profile(session.userId,{...profile,displayName:name.slice(0,100)});
       setCookie(res,config,"session",session.deviceToken,30*86400000);
-      res.redirect(303,"/");
+      res.redirect(303, typeof flow.connectState === "string" && /^[0-9a-f-]{36}$/i.test(flow.connectState) ? `/connect?state=${encodeURIComponent(flow.connectState)}` : "/");
     }catch{res.redirect(303,"/?signin=failed");}
   });
   app.post("/api/auth/oidc/native/redeem",async(req,res,next)=>{

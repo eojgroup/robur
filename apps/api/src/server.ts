@@ -74,7 +74,13 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
     catch { res.status(503).json({ ok: false }); }
   });
   app.get("/api/config", (_req, res) => {
-    res.json({ googleWebClientId: config.googleWebClientId ?? null, appleWebClientId: config.appleWebClientId ?? null, consentVersion: "health-sync-v1", schemaVersion: 1, managedAccounts:!!(config.oidcIssuer&&config.oidcClientId), signInUrl:config.oidcIssuer&&config.oidcClientId?"/api/auth/oidc/start":null });
+    const managedAccounts = !!(config.oidcIssuer && config.oidcClientId);
+    // Managed deployments use the broker for every web identity. Advertising
+    // the legacy JS client lets users enter a second, origin-dependent flow.
+    res.json({ googleWebClientId: managedAccounts ? null : config.googleWebClientId ?? null,
+      appleWebClientId: managedAccounts ? null : config.appleWebClientId ?? null,
+      consentVersion: "health-sync-v1", schemaVersion: 1, managedAccounts,
+      signInUrl: managedAccounts ? "/api/auth/oidc/start" : null });
   });
   app.post("/api/auth/apple/challenge", async (req,res,next)=>{
     try { rateLimit(`apple:${req.ip}`,10);res.json(await store.appleChallenge()); } catch(error) {next(error);}
