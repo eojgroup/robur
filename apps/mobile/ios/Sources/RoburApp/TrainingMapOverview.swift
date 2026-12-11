@@ -45,7 +45,7 @@ struct TrainingMapOverview: View {
       .onChange(of: days) { _, _ in routes = []; examined = 0; unreadable = 0; status = "Load routes for the selected period."; activity = nil; selectedID = nil }
       .onChange(of: activity) { _, _ in selectedID = nil; camera = .automatic }
       .onDisappear { task?.cancel() }
-      .sheet(item: $detail) { NavigationStack { WorkoutDetailView(workout: $0) } }
+      .sheet(item: $detail) { workout in NavigationStack { WorkoutDetailView(workout: workout) } }
   }
   private var layout: some View {
     VStack(alignment: .leading, spacing: 9) {
