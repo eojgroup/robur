@@ -64,6 +64,7 @@ class ProvisioningTests(unittest.TestCase):
             **{"KEYCLOAK_SMTP_" + key: "synthetic" for key in ("HOST", "PORT", "FROM", "USER", "PASSWORD")}})
         provider = next(body for method, path, body in calls if method == "POST" and path.endswith("identity-provider/instances"))
         self.assertEqual(provider["config"]["clientSecret"], "synthetic-private-key")
+        self.assertEqual(provider["displayName"], "Continue with Apple")
         realm = next(body for method, path, body in calls if method == "PUT" and path == "/admin/realms/robur")
         self.assertTrue(realm["verifyEmail"])
         self.assertTrue(realm["resetPasswordAllowed"])

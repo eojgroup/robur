@@ -81,13 +81,13 @@ request("PUT" if clients else "POST", "/admin/realms/robur/clients" + ("/" + cli
 providers = []
 google_secret = os.environ.get("KEYCLOAK_GOOGLE_CLIENT_SECRET", "")
 if google_secret:
-    providers.append({"alias": "google", "providerId": "google", "enabled": True, "displayName": "Google", "trustEmail": False,
+    providers.append({"alias": "google", "providerId": "google", "enabled": True, "displayName": "Continue with Google", "trustEmail": False,
                       "storeToken": False, "addReadTokenRoleOnCreate": False, "firstBrokerLoginFlowAlias": "first broker login", "config": {"clientId": os.environ["GOOGLE_WEB_CLIENT_ID"], "clientSecret": google_secret, "defaultScope": "openid profile email"}})
 apple_names = ["KEYCLOAK_APPLE_CLIENT_ID", "KEYCLOAK_APPLE_TEAM_ID", "KEYCLOAK_APPLE_KEY_ID", "KEYCLOAK_APPLE_PRIVATE_KEY"]
 if any(os.environ.get(name) for name in apple_names):
     if not all(os.environ.get(name) for name in apple_names):
         raise SystemExit("Complete all four Apple broker settings before enabling Apple")
-    providers.append({"alias": "apple", "providerId": "apple", "enabled": True, "displayName": "Apple", "trustEmail": False,
+    providers.append({"alias": "apple", "providerId": "apple", "enabled": True, "displayName": "Continue with Apple", "trustEmail": False,
                       "storeToken": False, "addReadTokenRoleOnCreate": False, "firstBrokerLoginFlowAlias": "first broker login", "config": {"clientId": os.environ[apple_names[0]], "teamId": os.environ[apple_names[1]], "keyId": os.environ[apple_names[2]], "clientSecret": os.environ[apple_names[3]], "defaultScope": "name%20email", "tokenExchangeAccountLinkingEnabled": "false"}})
 for provider in providers:
     path = "/admin/realms/robur/identity-provider/instances"

@@ -220,7 +220,7 @@ jobs:
           curl --fail --silent --show-error "$origin/api/status/live"
           curl --fail --silent --show-error "$origin/api/status/ready"
           config="$(curl --fail --silent --show-error "$origin/api/config")"
-          [[ "$(jq -r .googleWebClientId <<< "$config")" == "$TF_VAR_google_web_client_id" ]]
+          jq -e ' .managedAccounts == true and .signInUrl == "/api/auth/oidc/start" and .googleWebClientId == null and .appleWebClientId == null ' <<< "$config" >/dev/null
           for token in anonymous rbr_invalid forged.jwt.token; do
             status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' -H "Authorization: Bearer $token" "$origin/api/health/dashboard")"
             [[ "$status" == "401" ]] || { echo "Health authentication boundary failed: $status" >&2; exit 1; }
