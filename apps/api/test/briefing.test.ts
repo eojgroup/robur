@@ -43,10 +43,10 @@ describe("daily briefing",()=>{
     const url=`http://127.0.0.1:${address.port}`;
     try {
       expect((await fetch(url+"/api/account/briefing")).status).toBe(401);
-      expect((await fetch(url+"/api/account/briefing",{method:"POST",headers:{Authorization:"Bearer a","Content-Type":"application/json"},body:'{"enabled":true}'})).status).toBe(200);
+      expect((await fetch(url+"/api/account/briefing",{method:"POST",headers:{Authorization:"Bearer a","Content-Type":"application/json"},body:'{"enabled":true}'})).status).toBe(503);
       expect((await (await fetch(url+"/api/account/briefing",{headers:{Authorization:"Bearer b"}})).json()).enabled).toBe(false);
       expect((await fetch(url+"/api/account/briefing/preview",{headers:{Authorization:"Bearer a"}})).status).toBe(200);
-      await fetch(url+"/api/briefing/unsubscribe?token="+"a".repeat(43));expect((await store.briefing("a")).enabled).toBe(true);
+      await store.briefing("a",true);await fetch(url+"/api/briefing/unsubscribe?token="+"a".repeat(43));expect((await store.briefing("a")).enabled).toBe(true);
     } finally {await new Promise<void>(r=>server.close(()=>r()));}
   });
 });

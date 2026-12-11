@@ -105,6 +105,14 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v3
         with:
           project_id: robur-505508
+      - name: Pause deferred briefing delivery
+        run: |
+          if gcloud scheduler jobs describe robur-health-briefing --project "$PROJECT_ID" --location "$REGION" >/dev/null 2>&1; then
+            gcloud scheduler jobs pause robur-health-briefing --project "$PROJECT_ID" --location "$REGION" --quiet
+          fi
+          if gcloud run jobs describe robur-health-smoke-7ec37ec629 --project "$PROJECT_ID" --region "$REGION" >/dev/null 2>&1; then
+            gcloud run jobs delete robur-health-smoke-7ec37ec629 --project "$PROJECT_ID" --region "$REGION" --quiet
+          fi
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.8.5
@@ -221,8 +229,6 @@ jobs:
             [[ "$status" == "401" ]] || { echo "Health authentication boundary failed: $status" >&2; exit 1; }
           done
           echo "Deployed [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) to $origin" >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify briefing SMTP without sending email
-        run: gcloud run jobs execute robur-health-briefing --project "$PROJECT_ID" --region "$REGION" --args=--verify-smtp --wait
       - name: Verify real managed account login and logout
         run: |
           set -euo pipefail

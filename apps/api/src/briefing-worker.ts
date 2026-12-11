@@ -17,8 +17,13 @@ const now=new Date(),deadline=Date.now()+240000;let cursor="",sent=0,failed=0;
 try {
   if(process.argv.includes("--verify-smtp")) {
     try {await transport.verify();console.log("Briefing SMTP STARTTLS authentication verified; no email sent.");}
-    catch {throw Error("Briefing SMTP STARTTLS authentication verification failed");}
-  } else {
+    catch(error) {
+      const detail=error as {code?:unknown;responseCode?:unknown};
+      const code=typeof detail.code==="string"&&/^[A-Z_]{1,30}$/.test(detail.code)?detail.code:"UNKNOWN";
+      const response=typeof detail.responseCode==="number"?detail.responseCode:0;
+      throw Error(`Briefing SMTP verification failed (${code}, SMTP ${response}); check provider authentication settings`);
+    }
+  } else if(process.env.BRIEFING_DELIVERY_ENABLED==="true") {
   for(;;) {
     const batch=await queue.query<{owner_id:string;time_zone:string}>("select b.owner_id,coalesce(p.time_zone,'UTC') as time_zone from account_briefing b left join account_profile p using(owner_id) where b.enabled and b.verified and b.owner_id>$1 order by b.owner_id limit 100",[cursor]);
     if(!batch.rows.length)break;

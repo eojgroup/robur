@@ -54,6 +54,12 @@ verified separately from having credentials configured.
 
 ## Daily briefing
 
+Deferred at the user's request on 11 December 2026. Its controls are hidden,
+new subscriptions are rejected, Cloud Scheduler is paused and the worker delivery
+flag is off. Retained schema and dormant resources allow a later opt-in release
+without deleting account data. Brevo SMTP IP authorization must be resolved first;
+this also affects Keycloak email verification and password recovery.
+
 Account settings on web, iPhone and iPad provide a daily email opt-in and preview.
 Sign in again after deployment to capture the verified email from the signed
 identity claims. The address cannot be supplied in the preference request.

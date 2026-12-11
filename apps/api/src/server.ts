@@ -57,7 +57,7 @@ export function createServer(config: ApiConfig, store: FitnessStore, authenticat
 
   app.get("/api/account/briefing",auth,async(_req,res,next)=>{try {res.json(await store.briefing(principal(res).ownerId));}catch(error){next(error);}});
   app.post("/api/account/briefing",auth,async(req,res,next)=>{
-    try {if(!object(req.body)||typeof req.body.enabled!=="boolean")throw new HttpError(400,"Choose whether to receive the daily briefing.");res.json(await store.briefing(principal(res).ownerId,req.body.enabled));}catch(error){next(error);}
+    try {if(!object(req.body)||typeof req.body.enabled!=="boolean")throw new HttpError(400,"Choose whether to receive the daily briefing.");if(req.body.enabled)throw new HttpError(503,"Email briefings are deferred for now.");res.json(await store.briefing(principal(res).ownerId,false));}catch(error){next(error);}
   });
   app.get("/api/account/briefing/preview",auth,async(_req,res,next)=>{
     try {const owner=principal(res).ownerId;const [profile,dashboard,events]=await Promise.all([store.profile(owner),store.dashboard(owner,new Date(Date.now()-14*86400000).toISOString()),store.accountEvents(owner)]);const {subject,text}=makeBriefing(profile,dashboard,events);res.json({subject,text});}catch(error){next(error);}

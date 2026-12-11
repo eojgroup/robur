@@ -55,6 +55,10 @@ resource "google_cloud_run_v2_job" "briefing" {
       containers {
         image   = var.container_image
         command = ["node", "apps/api/dist/briefing-worker.js"]
+        env {
+          name  = "BRIEFING_DELIVERY_ENABLED"
+          value = "false"
+        }
         resources { limits = { cpu = "1", memory = "512Mi" } }
         env {
           name = "DATABASE_URL"
@@ -108,6 +112,7 @@ resource "google_cloud_scheduler_job" "briefing" {
   description = "Deliver opted-in briefings at 08:00 in each account timezone"
   schedule    = "*/15 * * * *"
   time_zone   = "UTC"
+  paused      = true
   http_target {
     http_method = "POST"
     uri         = "https://run.googleapis.com/v2/${google_cloud_run_v2_job.briefing[0].id}:run"
