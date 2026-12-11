@@ -64,25 +64,18 @@ function lerp(a, b, t) {
   return Math.round(a + (b - a) * t);
 }
 
-// The monogram is shared by every platform. Keep its silhouette legible at 20px.
-const outerPath = "M280 240H539C659 240 732 320 732 418C732 493 691 552 620 577L770 760H630L489 596H396V760H280Z";
-const innerPath = "M396 345V493H535C586 493 617 463 617 420C617 376 585 345 535 345Z";
-const legPath = "M489 596L620 577L770 760H630Z";
-function curve(a,b,c,d) {
-  return Array.from({length:33},(_,i)=>{const t=i/32,u=1-t;return [0,1].map(k=>u*u*u*a[k]+3*u*u*t*b[k]+3*u*t*t*c[k]+t*t*t*d[k]);});
+// One heartbeat plotted as a signal: shared geometry for all native/web sizes.
+const pulse = [[0.17,0.54],[0.32,0.54],[0.39,0.42],[0.46,0.70],[0.56,0.29],[0.65,0.54],[0.82,0.54]];
+const grid = [[[0.17,0.26],[0.17,0.79]],[[0.17,0.79],[0.84,0.79]],[[0.34,0.27],[0.34,0.79]],[[0.51,0.27],[0.51,0.79]],[[0.68,0.27],[0.68,0.79]]];
+const points = pulse.map(([x,y])=>`${x*1024},${y*1024}`).join(" ");
+const accent = pulse.slice(2,6).map(([x,y])=>`${x*1024},${y*1024}`).join(" ");
+const gridPath = grid.map(([a,b])=>`M${a[0]*1024} ${a[1]*1024}L${b[0]*1024} ${b[1]*1024}`).join("");
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#0e192c"/><path d="${gridPath}" stroke="#29483f" stroke-width="3" fill="none"/><polyline points="${points}" stroke="#f2e8d4" stroke-width="48" fill="none" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${accent}" stroke="#ffa65b" stroke-width="48" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="839.68" cy="552.96" r="29" fill="#ffa65b"/></svg>`;
+function distance(x,y,a,b) {
+  const dx=b[0]-a[0],dy=b[1]-a[1];
+  const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)));
+  return Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy);
 }
-const outer = [[280,240],[539,240],...curve([539,240],[659,240],[732,320],[732,418]),...curve([732,418],[732,493],[691,552],[620,577]),[770,760],[630,760],[489,596],[396,596],[396,760],[280,760]];
-const inner = [[396,345],[396,493],[535,493],...curve([535,493],[586,493],[617,463],[617,420]),...curve([617,420],[617,376],[585,345],[535,345])];
-const leg = [[489,596],[620,577],[770,760],[630,760]];
-function contains(points,x,y) {
-  let inside=false;
-  for(let i=0,j=points.length-1;i<points.length;j=i++) {
-    const [xi,yi]=points[i],[xj,yj]=points[j];
-    if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)inside=!inside;
-  }
-  return inside;
-}
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#0e192c"/><g transform="translate(-112 -112) scale(1.22)"><path d="${outerPath}${innerPath}" fill="#f2e8d4" fill-rule="evenodd"/><path d="${legPath}" fill="#ffa65b"/></g></svg>`;
 function png(width, height) {
   const raw = Buffer.alloc((width * 3 + 1) * height);
   const samples = [[0.25,0.25],[0.75,0.25],[0.25,0.75],[0.75,0.75]];
@@ -91,8 +84,15 @@ function png(width, height) {
     for(let x=0;x<width;x++) {
       const rgb=[0,0,0];
       for(const [sx,sy] of samples) {
-        const u=((x+sx)/width*1024+112)/1.22,v=((y+sy)/height*1024+112)/1.22;
-        const ink=contains(leg,u,v)?[255,166,91]:contains(outer,u,v)&&!contains(inner,u,v)?[242,232,212]:[14,25,44];
+        const u=(x+sx)/width,v=(y+sy)/height;
+        let ink=[14,25,44];
+        if(grid.some(([a,b])=>distance(u,v,a,b)<=1.5/1024))ink=[41,72,63];
+        let base=false,highlight=false;
+        for(let i=0;i<pulse.length-1;i++) {
+          if(distance(u,v,pulse[i],pulse[i+1])<=24/1024) {base=true;if(i>=2&&i<=4)highlight=true;}
+        }
+        if(base)ink=highlight?[255,166,91]:[242,232,212];
+        if(Math.hypot(u-0.82,v-0.54)<=29/1024)ink=[255,166,91];
         for(let c=0;c<3;c++)rgb[c]+=ink[c]/samples.length;
       }
       for(let c=0;c<3;c++)raw[row+1+x*3+c]=Math.round(rgb[c]);

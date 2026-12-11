@@ -40,78 +40,107 @@ struct TrainingMapOverview: View {
   private var activities: [WorkoutActivity] { Array(Set(candidates.map(\.activityType))).sorted { $0.title < $1.title } }
   private var selected: MappedTraining? { visible.first { $0.id == selectedID } }
   var body: some View {
-    VStack(alignment: .leading, spacing: 9) {
-      HStack {
-        Image("BrandMark").resizable().frame(width: 24, height: 24).clipShape(RoundedRectangle(cornerRadius: 5))
-        Text("TRAINING / GEOGRAPHY").font(.caption.monospaced().weight(.semibold))
-        Spacer()
-        Picker("Period", selection: $days) { Text("7D").tag(7); Text("30D").tag(30); Text("90D").tag(90) }.pickerStyle(.segmented).frame(maxWidth: 180).disabled(loading)
-      }
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
-          filter("All", value: nil)
-          ForEach(activities) { type in filter("\(type.title) \(candidates.filter { $0.activityType == type }.count)", value: type) }
-        }
-      }
-      HStack(spacing: 14) {
-        reading("SESSIONS", "\(visibleWorkouts.count)")
-        reading("ROUTES", "\(visible.count)")
-        reading("TRAINING MIN", "\(Int(visibleWorkouts.reduce(0) { $0 + $1.minutes }))")
-        Spacer(minLength: 0)
-      }
-      map.frame(minHeight: 180, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 10))
-      if let selected {
-        Button { detail = selected.workout } label: {
-          HStack {
-            Image(systemName: selected.workout.activityType.symbol).foregroundStyle(color(selected.workout.activityType))
-            Text(selected.workout.activityType.title).font(.subheadline.weight(.semibold))
-            Text(selected.workout.start, format: .dateTime.day().month()).font(.caption)
-            Spacer()
-            Text("\(Int(selected.workout.minutes))m").font(.caption.monospaced())
-            Image(systemName: "arrow.up.right")
-          }.padding(9).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 7))
-        }.buttonStyle(.plain).accessibilityLabel("Open selected workout details")
-      }
-      if !visibleWorkouts.isEmpty {
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            ForEach(visibleWorkouts) { workout in
-              Button { if routes.contains(where: { $0.id == workout.id }) { selectedID = workout.id } else { detail = workout } } label: {
-                HStack {
-                  Circle().fill(color(workout.activityType)).frame(width: 6, height: 6)
-                  Text(workout.start, format: .dateTime.day().month()).frame(width: 54, alignment: .leading)
-                  Text(workout.activityType.title).lineLimit(1)
-                  Spacer()
-                  Text("\(Int(workout.minutes))m").monospacedDigit()
-                  Image(systemName: routes.contains(where: { $0.id == workout.id }) ? "map.fill" : "arrow.up.right").accessibilityLabel(routes.contains(where: { $0.id == workout.id }) ? "Route loaded" : "Open workout")
-                }.font(.caption).padding(.vertical, 7).padding(.horizontal, 4)
-                  .background(selectedID == workout.id ? RoburStyle.orange.opacity(0.12) : .clear)
-              }.buttonStyle(.plain)
-            }
-          }
-        }.frame(maxHeight: 125)
-      }
-      HStack {
-        if loading {
-          ProgressView().controlSize(.small)
-          Text("\(examined)/\(candidates.count) sessions read").font(.caption.monospaced())
-          Spacer()
-          Button("Stop") { task?.cancel() }
-        } else {
-          Button(routes.isEmpty ? "Load recorded routes" : "Refresh routes", systemImage: "map") { startLoading() }.buttonStyle(.borderedProminent).disabled(candidates.isEmpty)
-          Spacer()
-          Button("Fit all", systemImage: "arrow.up.left.and.arrow.down.right") { camera = .automatic }.labelStyle(.iconOnly).disabled(visible.isEmpty)
-        }
-      }
-      if let status { Text(status).font(.caption2).foregroundStyle(.secondary) }
-      Text("Up to 24 recent sessions · \(unreadable) without a readable route. Colours identify training type. Routes stay on this device; map tiles use Apple Maps.")
-        .font(.system(size: 10)).foregroundStyle(.secondary)
-    }.padding(12).background(RoburStyle.background).foregroundStyle(RoburStyle.ink).tint(RoburStyle.orange)
+    layout.padding(12).background(RoburStyle.background).foregroundStyle(RoburStyle.ink).tint(RoburStyle.orange)
       .navigationTitle("Training map").navigationBarTitleDisplayMode(.inline)
       .onChange(of: days) { _, _ in routes = []; examined = 0; unreadable = 0; status = "Load routes for the selected period."; activity = nil; selectedID = nil }
       .onChange(of: activity) { _, _ in selectedID = nil; camera = .automatic }
       .onDisappear { task?.cancel() }
       .sheet(item: $detail) { NavigationStack { WorkoutDetailView(workout: $0) } }
+  }
+  private var layout: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      header
+      activityFilters
+      statistics
+      map.frame(minHeight: 180, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 10))
+      selectedCard
+      sessionTable
+      loadControls
+      if let status { Text(status).font(.caption2).foregroundStyle(.secondary) }
+      Text("Up to 24 recent sessions · \(unreadable) without a readable route. Colours identify training type. Routes stay on this device; map tiles use Apple Maps.")
+        .font(.system(size: 10)).foregroundStyle(.secondary)
+    }
+  }
+  private var header: some View {
+    HStack {
+      Image("BrandMark").resizable().frame(width: 24, height: 24).clipShape(RoundedRectangle(cornerRadius: 5))
+      Text("TRAINING / GEOGRAPHY").font(.caption.monospaced().weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+      Spacer()
+      Picker("Period", selection: $days) { Text("7D").tag(7); Text("30D").tag(30); Text("90D").tag(90) }
+        .pickerStyle(.segmented).frame(maxWidth: 180).disabled(loading)
+    }
+  }
+  private var activityFilters: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 6) {
+        filter("All", value: nil)
+        ForEach(activities) { type in filter(activityTitle(type), value: type) }
+      }
+    }
+  }
+  private func activityTitle(_ type: WorkoutActivity) -> String {
+    "\(type.title) \(candidates.filter { $0.activityType == type }.count)"
+  }
+  private var statistics: some View {
+    HStack(spacing: 14) {
+      reading("SESSIONS", "\(visibleWorkouts.count)")
+      reading("ROUTES", "\(visible.count)")
+      reading("TRAINING MIN", visibleWorkouts.reduce(0) { $0 + $1.minutes }.formatted(.number.precision(.fractionLength(0))))
+      Spacer(minLength: 0)
+    }
+  }
+  @ViewBuilder private var selectedCard: some View {
+    if let selected {
+      Button { detail = selected.workout } label: {
+        HStack {
+          Image(systemName: selected.workout.activityType.symbol).foregroundStyle(color(selected.workout.activityType))
+          Text(selected.workout.activityType.title).font(.subheadline.weight(.semibold))
+          Text(selected.workout.start, format: .dateTime.day().month()).font(.caption)
+          Spacer()
+          Text(selected.workout.minutes.formatted(.number.precision(.fractionLength(0))) + "m").font(.caption.monospaced())
+          Image(systemName: "arrow.up.right")
+        }.padding(9).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+      }.buttonStyle(.plain).accessibilityLabel("Open selected workout details")
+    }
+  }
+  @ViewBuilder private var sessionTable: some View {
+    if !visibleWorkouts.isEmpty {
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(visibleWorkouts) { workout in sessionRow(workout) }
+        }
+      }.frame(maxHeight: 125)
+    }
+  }
+  private func sessionRow(_ workout: WorkoutRecord) -> some View {
+    let hasRoute = routes.contains { $0.id == workout.id }
+    return Button { if hasRoute { selectedID = workout.id } else { detail = workout } } label: {
+      HStack {
+        Circle().fill(color(workout.activityType)).frame(width: 6, height: 6)
+        Text(workout.start, format: .dateTime.day().month()).frame(width: 54, alignment: .leading)
+        Text(workout.activityType.title).lineLimit(1)
+        Spacer()
+        Text(workout.minutes.formatted(.number.precision(.fractionLength(0))) + "m").monospacedDigit()
+        Image(systemName: hasRoute ? "map.fill" : "arrow.up.right").accessibilityLabel(hasRoute ? "Route loaded" : "Open workout")
+      }.font(.caption).padding(.vertical, 7).padding(.horizontal, 4)
+        .background(selectedID == workout.id ? RoburStyle.orange.opacity(0.12) : .clear)
+    }.buttonStyle(.plain)
+  }
+  private var loadControls: some View {
+    HStack {
+      if loading {
+        ProgressView().controlSize(.small)
+        Text("\(examined)/\(candidates.count) sessions read").font(.caption.monospaced())
+        Spacer()
+        Button("Stop") { task?.cancel() }
+      } else {
+        Button(routes.isEmpty ? "Load recorded routes" : "Refresh routes", systemImage: "map") { startLoading() }
+          .buttonStyle(.borderedProminent).disabled(candidates.isEmpty)
+        Spacer()
+        Button("Fit all", systemImage: "arrow.up.left.and.arrow.down.right") { camera = .automatic }
+          .labelStyle(.iconOnly).disabled(visible.isEmpty)
+      }
+    }
   }
   @ViewBuilder private var map: some View {
     if visible.isEmpty {

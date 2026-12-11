@@ -7,6 +7,14 @@ require "tmpdir"
 require "xcodeproj"
 
 class UniversalArchiveTest < Minitest::Test
+  def test_siri_descriptions_avoid_the_reserved_apple_keyword
+    sources = Dir[File.expand_path("../../Sources/**/*.swift", __dir__)]
+    descriptions = sources.flat_map do |path|
+      File.read(path).scan(/IntentDescription\s*\(\s*"([^"]*)"/m).map { |text| [path, text.first] }
+    end
+    refute_empty descriptions
+    descriptions.each { |path, text| refute_match(/\bapple\b/i, text, "App Store error 90626: reserved keyword in #{File.basename(path)}") }
+  end
   def validate_archive(plist, format: "binary1")
     Dir.mktmpdir("robur-archive-test") do |directory|
       path = File.join(directory, "Info.plist")

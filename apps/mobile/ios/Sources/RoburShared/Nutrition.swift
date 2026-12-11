@@ -135,7 +135,7 @@ struct NutritionPresetQuery: EntityStringQuery {
 }
 struct LogRoburNutritionIntent: AppIntent {
   static var title: LocalizedStringResource = "Log nutrition"
-  static var description = IntentDescription("Add a saved serving to Apple Health. Configure presets and Health access in Robur first.")
+  static var description = IntentDescription("Log a saved nutrition serving. Configure presets and Health access in Robur first.")
   @Parameter(title: "Preset") var preset: NutritionPresetEntity
   init() {}
   init(preset: NutritionPresetEntity) { self.preset = preset }
