@@ -280,7 +280,7 @@ enum MetricAnalytics {
       if labels.count >= 2 { events.append(.init(id: "signals-\(date)", kind: .signals, start: date, end: date,
         title: "Several recovery signals shifted", detail: labels.joined(separator: "; ") + " vs prior observed baselines. Many causes are possible.")) }
     }
-    for workout in workouts where workout.end <= now && (workout.minutes >= 120 || (workout.appleEffort ?? 0) >= 8 || (workout.activityType == .running && (workout.distanceKm ?? 0) >= 42.195)) {
+    for workout in workouts where workout.end <= now && workout.minutes.isFinite && workout.minutes > 0 && workout.minutes <= 525600 && (workout.minutes >= 120 || (workout.appleEffort ?? 0) >= 8 || (workout.activityType == .running && (workout.distanceKm ?? 0) >= 42.195)) {
       let date = calendar.startOfDay(for: workout.start)
       events.append(.init(id: "effort-\(workout.id)", kind: .effort, start: date, end: calendar.startOfDay(for: workout.end),
         title: workout.title, detail: "\(Int(workout.minutes)) min" + (workout.appleEffort.map { String(format: " · Apple effort %.1f/10", $0) } ?? "") + ". Marked for long duration, high effort or a marathon-distance run."))

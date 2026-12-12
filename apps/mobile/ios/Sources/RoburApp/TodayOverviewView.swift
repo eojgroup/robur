@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 private enum AnalysisPanel: String, CaseIterable, Identifiable {
@@ -17,6 +16,7 @@ struct TodayOverviewView: View {
   @AppStorage("RoburStepsGoal") private var stepsGoal = 8000.0
   @AppStorage("RoburExerciseGoal") private var exerciseGoal = 30.0
   @AppStorage("RoburRequestedInspector") private var requestedInspector = ""
+  @StateObject private var recovery = HomeRecoveryMonitor.shared
   @State private var overview: WidgetHealthSummary?
   @State private var analysis: RecoveryAnalysis?
   @State private var readings: [AnalyticsMetric: [AnalyticsReading]] = [:]
@@ -26,14 +26,13 @@ struct TodayOverviewView: View {
   @State private var chartData = AnalyticsChartData()
   @State private var dataRevision = 0
   @State private var selected: Date?
-  @State private var chosen: [AnalyticsMetric] = [.recovery, .fitness, .trainingMinutes, .hrv]
-  @State private var scale: AnalyticsScale = .relative
+  @State private var chosen: [AnalyticsMetric] = [.recovery, .fitness, .sleep, .hrv]
+  @State private var scale: AnalyticsScale = .percent
   @State private var panel: AnalysisPanel = .signals
   @State private var musclePeriod: MuscleHeatmapPeriod = .month
   @State private var selectedMuscle: MuscleGroup?
   @State private var draft: PlanEntry?
   @State private var detail: WorkoutRecord?
-  @State private var routeWorkout: WorkoutRecord?
   @State private var updating = false
   @State private var calculationID = UUID()
   @State private var initialCacheRead = false
@@ -55,12 +54,11 @@ struct TodayOverviewView: View {
     observedWorkspace
       .sheet(item: $draft) { TrainingPlanEditor(entry: $0, store: .shared, isNew: true) }
       .sheet(item: $detail) { WorkoutDetailView(workout: $0) }
-      .sheet(item: $routeWorkout) { workout in NavigationStack { WorkoutRouteView(workout: workout) } }
   }
   private var observedWorkspace: some View {
     workspace
-      .task { await restoreOverview(); if health.authorizationRequested { await health.refreshTodaySnapshot() } }
-      .task(id: request) { if initialCacheRead { await updateData() } }
+      .task { await restoreOverview(); if health.authorizationRequested && !recovery.paused { await health.refreshTodaySnapshot() } }
+      .task(id: request) { if initialCacheRead && !recovery.paused { await updateData() } }
       .task(id: plotKey) { await prepareChart() }
       .onChange(of: panel) { _, value in if value == .nutrition { chosen = [.dietaryEnergy, .protein, .carbohydrates, .fat] } }
       .onChange(of: health.historyRange) { _, _ in selected = nil; Task { await updateData() } }
@@ -75,11 +73,18 @@ struct TodayOverviewView: View {
         statusStrip
         rangeControls
         metricTags
+        if recovery.paused {
+          HStack {
+            Text("Previous refresh interrupted · saved trends").font(.caption2)
+            Spacer()
+            Button("Resume") { recovery.resume(); Task { await health.retryInterruptedHealthImport(); await updateData() } }.font(.caption.weight(.semibold))
+          }.padding(7).background(RoburStyle.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+        }
         if geometry.size.width >= 850 || (geometry.size.width >= 650 && geometry.size.height < 450) { wideWorkspace }
         else { narrowWorkspace(height: geometry.size.height) }
       }.padding(.horizontal, 12).padding(.vertical, 8)
     }.background(RoburStyle.background)
-      .navigationTitle("Analyze").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("Overview").navigationBarTitleDisplayMode(.inline)
       .toolbar { workspaceToolbar }
   }
   @ToolbarContentBuilder private var workspaceToolbar: some ToolbarContent {
@@ -119,28 +124,44 @@ struct TodayOverviewView: View {
     }
   }
   private var metricTags: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 6) {
-        ForEach(chosen) { metric in
-          Button { if chosen.count > 1 { chosen.removeAll { $0 == metric } } } label: {
-            VStack(alignment: .leading, spacing: 3) {
-              HStack(spacing: 4) {
-                Circle().fill(MetricColors.color(metric.rawValue)).frame(width: 5, height: 5)
-                Text(metric.title).font(.caption2.weight(.medium))
-                Image(systemName: "xmark").font(.system(size: 8))
-              }
-              Text(inspectedValue(metric)).font(.caption.monospaced().weight(.semibold))
-            }.padding(.horizontal, 8).padding(.vertical, 6)
-              .background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 6))
-          }.buttonStyle(.plain).disabled(chosen.count == 1).accessibilityLabel("\(metric.title), \(inspectedValue(metric)). Remove overlay")
-        }
+    VStack(alignment: .leading, spacing: 5) {
+      HStack {
+        Text("YOUR RECORDED 30-DAY BASELINE").font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
+        Spacer()
         Menu {
           ForEach(AnalyticsMetric.allCases.filter { !chosen.contains($0) }) { metric in
             Button(metric.title) { chosen.append(metric) }.disabled(chosen.count >= 6)
           }
-        } label: { Image(systemName: "plus.circle").padding(8) }.accessibilityLabel("Add metric overlay")
+        } label: { Label("Signals", systemImage: "plus.circle").font(.caption2) }.accessibilityLabel("Add metric overlay")
       }
-    }.frame(height: 54)
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 6)], spacing: 6) {
+        ForEach(chosen) { metric in overviewTile(metric) }
+      }
+    }
+  }
+  private func overviewTile(_ metric: AnalyticsMetric) -> some View {
+    let signal = inspectedSignal(metric)
+    let display = signal.map { "\($0.value.formatted(.number.precision(.fractionLength(0...1)))) \(metric.unit)" } ?? "— \(metric.unit)"
+    let values = Array((readings[metric] ?? []).suffix(28)).map { WidgetTrendPoint(date: $0.date, value: $0.value) }
+    return VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: 4) {
+        Circle().fill(MetricColors.color(metric.rawValue)).frame(width: 5, height: 5)
+        Text(metric.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
+        Spacer(minLength: 0)
+        if chosen.count > 1 { Button { chosen.removeAll { $0 == metric } } label: { Image(systemName: "xmark").font(.system(size: 9)).frame(width: 20, height: 20) }.buttonStyle(.plain).accessibilityLabel("Remove \(metric.title)") }
+      }
+      HStack(spacing: 5) {
+        Text(display).font(.system(size: 16, weight: .semibold, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.7)
+        Spacer(minLength: 0)
+        NutritionSparkline(points: values, start: Calendar.current.date(byAdding: .day, value: -27, to: Calendar.current.startOfDay(for: Date()))!, end: Date(), color: MetricColors.color(metric.rawValue)).frame(width: 44, height: 18)
+      }
+      HStack(spacing: 3) {
+        Text(signal?.baselineDescription ?? "Baseline needs 7 prior dates").font(.system(size: 9, design: .monospaced)).lineLimit(1)
+        Spacer(minLength: 0)
+        if let signal { Text(signal.date, format: .dateTime.day().month(.abbreviated)).font(.system(size: 8)).foregroundStyle(.secondary) }
+      }
+    }.padding(7).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+      .accessibilityElement(children: .contain)
   }
   private var wideWorkspace: some View {
     HStack(alignment: .top, spacing: 10) {
@@ -150,7 +171,7 @@ struct TodayOverviewView: View {
   }
   private func narrowWorkspace(height: CGFloat) -> some View {
     VStack(spacing: 7) {
-      timeline.frame(height: max(135, min(260, height * 0.34)))
+      timeline.frame(height: max(135, min(225, height * 0.29)))
       chartFootnote
       panelPicker
       inspector.frame(maxHeight: .infinity)
@@ -158,40 +179,23 @@ struct TodayOverviewView: View {
   }
   private var timeline: some View {
     ZStack {
-      Chart {
-        ForEach(chartData.points) { point in
-          LineMark(x: .value("Date", point.date), y: .value("Value", point.value),
-            series: .value("Series", "\(point.metric.rawValue)-\(point.segment)"))
-            .foregroundStyle(by: .value("Metric", point.metric.title)).lineStyle(StrokeStyle(lineWidth: 1.5))
-        }
-        if let selected { RuleMark(x: .value("Inspect", selected)).foregroundStyle(RoburStyle.ink.opacity(0.4)).lineStyle(StrokeStyle(dash: [3, 3])) }
-      }.chartForegroundStyleScale(domain: chosen.map(\.title), range: chosen.map { MetricColors.color($0.rawValue) })
-        .chartLegend(.hidden).chartYScale(domain: plotDomain)
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
-        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
-        .chartXSelection(value: $selected)
+      HomeTrendChart(plot: HomePlotGeometry(points: chartData.points, scale: scale, start: start, end: Date()), metrics: chosen, selected: $selected)
       if chartData.points.isEmpty {
         VStack(spacing: 7) {
-          Text(updating || health.isLoadingHistory ? "Loading saved signals…" : "Choose signals with recorded data").font(.subheadline)
+          Text(updating || health.isLoadingHistory ? "Updating saved trends…" : scale == .percent ? "Building your personal baseline" : "Choose recorded signals").font(.subheadline)
+          if scale == .percent { Button("Show recorded range") { scale = .relative }.font(.caption).buttonStyle(.bordered) }
           if !health.authorizationRequested { Button("Connect Health") { health.requestAuthorization() }.buttonStyle(.bordered) }
-          if health.healthRecoveryRequired { Button("Retry Health import") { Task { await health.retryInterruptedHealthImport() } } }
+          if health.healthRecoveryRequired && !recovery.paused { Button("Retry Health import") { Task { await health.retryInterruptedHealthImport() } } }
         }.padding(10).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
       }
     }.padding(8).background(RoburStyle.surface, in: RoundedRectangle(cornerRadius: 8))
-      .accessibilityLabel("Combined analytics timeline. Drag to inspect a date; original values appear in metric tags.")
-  }
-  private var plotDomain: ClosedRange<Double> {
-    if scale == .relative { return -5...105 }
-    let low = min(0, chartData.points.map(\.value).min() ?? 0), high = max(1, chartData.points.map(\.value).max() ?? 1)
-    let margin = (high - low) * 0.08
-    return (low - margin)...(high + margin)
   }
   private var chartFootnote: some View {
     HStack(alignment: .top, spacing: 6) {
       Text(selected.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "LATEST")
         .font(.caption2.monospaced().weight(.semibold))
       Spacer()
-      Text(scale == .relative ? "Each signal’s range 0–100 · raw values above" : scale == .percent ? "% vs prior 30d · 7 observations required" : "σ vs prior 30d · gaps stay empty")
+      Text(scale == .relative ? "Each signal’s range 0–100 · raw values above" : scale == .percent ? "0 = your prior 30d baseline · ≥7 observations" : "σ vs prior 30d · gaps stay empty")
         .font(.system(size: 9)).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
     }
   }
@@ -311,20 +315,32 @@ struct TodayOverviewView: View {
   }
   private func deltaColor(_ value: Double?) -> Color { guard let value else { return .secondary }; return value >= 0 ? RoburStyle.orange : RoburStyle.green }
   private func toggle(_ metric: AnalyticsMetric) { if chosen.contains(metric) { if chosen.count > 1 { chosen.removeAll { $0 == metric } } } else if chosen.count < 6 { chosen.append(metric) } }
-  private func inspectedValue(_ metric: AnalyticsMetric) -> String {
-    let values = readings[metric] ?? []
-    let point = selected.flatMap { target in values.first { Calendar.current.isDate($0.date, inSameDayAs: target) } } ?? (selected == nil ? values.last : nil)
-    return point.map { "\($0.value.formatted(.number.precision(.fractionLength(0...1)))) \(metric.unit)" } ?? "— \(metric.unit)"
+  private func inspectedSignal(_ metric: AnalyticsMetric) -> AnalyticsSignal? {
+    if let selected { return AnalyticsSignalProjection.reading(metric: metric, sorted: readings[metric] ?? [], at: selected, exactDay: true) }
+    return signals.first { $0.metric == metric }
   }
   private func restoreOverview() async {
     let owner = cloud.accountID
     let saved = await WidgetOverviewStore.shared.read()
-    if overview == nil && owner == cloud.accountID { overview = saved }
+    if overview == nil && owner == cloud.accountID {
+      overview = saved
+      if let saved {
+        readings = HomeSavedProjection.series(saved)
+        signals = AnalyticsSignalProjection.make(series: readings)
+        chartData.points = chosen.flatMap { metric in MetricAnalytics.compare(readings[metric] ?? [], scale: scale).map {
+          AnalyticsPlotPoint(metric: metric, date: $0.date, value: $0.value, segment: 0)
+        } }
+      }
+    }
     initialCacheRead = true
-    await updateData()
+    if !recovery.paused { await updateData() }
   }
   private func updateData() async {
+    guard !recovery.paused else { return }
+    do { try await Task.sleep(for: .milliseconds(150)); try Task.checkCancellation() } catch { return }
     let captured = request
+    let ticket = recovery.begin("home analysis")
+    defer { recovery.finish(ticket) }
     if captured.days.isEmpty && captured.workouts.isEmpty && overview?.hasData == true && health.healthHistoryRevision == nil { return }
     let id = UUID(); calculationID = id; updating = true
     defer { if calculationID == id { updating = false } }
@@ -337,11 +353,15 @@ struct TodayOverviewView: View {
     dataRevision += 1
   }
   private func prepareChart() async {
+    guard !recovery.paused else { return }
+    guard !readings.isEmpty else { return }
+    let ticket = recovery.begin("home trend preparation")
+    defer { recovery.finish(ticket) }
     let key = plotKey
     let days = Calendar.current.dateComponents([.day], from: start, to: Date()).day ?? 0
     let grain: Calendar.Component = days > 1800 ? .month : days > 180 ? .weekOfYear : .day
     guard let result = try? await TrainingAnalysisWorker.shared.charts(series: readings, history: analysis?.history ?? [],
-      metrics: chosen, scale: scale, start: start, grain: grain, fitness: false, x: .acuteLoad, y: .recovery, lag: 0), !Task.isCancelled, key == plotKey else { return }
+      metrics: chosen, scale: scale, start: start, grain: grain, fitness: false, x: .acuteLoad, y: .recovery, lag: 0, includeReports: false), !Task.isCancelled, key == plotKey else { return }
     chartData = result
   }
   private func refresh() async { await health.refreshTodaySnapshot(); await health.loadHistory(range: health.historyRange) }
@@ -355,23 +375,54 @@ struct AnalyticsSignal: Identifiable, Sendable {
   let deltaPercent: Double?
   let observations: Int
   let variationPercent: Double?
+  let baseline: Double?
+  var baselineDescription: String {
+    guard observations >= 7, let baseline, baseline.isFinite else { return "\(observations)/7 baseline dates" }
+    let difference = value - baseline
+    guard difference.isFinite else { return "No comparison available" }
+    let unit = metric.unit == "/100" ? "pts" : metric.unit
+    return String(format: "%+.1f", difference) + " " + unit + " vs 30d"
+  }
 }
 enum AnalyticsSignalProjection {
   static func make(series: [AnalyticsMetric: [AnalyticsReading]], now: Date = Date()) -> [AnalyticsSignal] {
     AnalyticsMetric.allCases.compactMap { metric in
-      let values = (series[metric] ?? []).filter { $0.date <= now && $0.value.isFinite }.sorted { $0.date < $1.date }
-      guard let latest = values.last else { return nil }
-      let compared = MetricAnalytics.compare(values, scale: .percent).last { Calendar.current.isDate($0.date, inSameDayAs: latest.date) }
-      let lower = Calendar.current.date(byAdding: .day, value: -30, to: latest.date) ?? latest.date
-      let baseline = values.filter { $0.date >= lower && $0.date < latest.date }.map(\.value)
-      let mean = baseline.isEmpty ? 0 : baseline.reduce(0, +) / Double(baseline.count)
-      let variance = baseline.isEmpty ? 0 : baseline.reduce(0) { $0 + pow($1 - mean, 2) } / Double(baseline.count)
-      let cv = baseline.count >= 7 && abs(mean) > 0 ? sqrt(variance) / abs(mean) * 100 : nil
-      return AnalyticsSignal(metric: metric, date: latest.date, value: latest.value,
-        deltaPercent: compared?.value, observations: baseline.count, variationPercent: cv.flatMap { $0.isFinite ? $0 : nil })
+      let values = (series[metric] ?? []).filter { $0.date <= now && $0.value.isFinite && abs($0.value) <= 1e12 }.sorted { $0.date < $1.date }
+      return reading(metric: metric, sorted: values, at: now)
     }
   }
+  /// Binary lookup plus at most one month of observations, independent of history length.
+  static func reading(metric: AnalyticsMetric, sorted values: [AnalyticsReading], at date: Date, exactDay: Bool = false,
+      calendar: Calendar = .current) -> AnalyticsSignal? {
+    let target = calendar.startOfDay(for: date)
+    let nextDay = calendar.date(byAdding: .day, value: 1, to: target) ?? target.addingTimeInterval(86400)
+    var low = 0, high = values.count
+    while low < high {
+      let middle = (low + high) / 2
+      if values[middle].date < nextDay { low = middle + 1 } else { high = middle }
+    }
+    guard low > 0 else { return nil }
+    let index = low - 1, latest = values[index]
+    guard latest.value.isFinite, abs(latest.value) <= 1e12,
+      !exactDay || calendar.isDate(latest.date, inSameDayAs: date) else { return nil }
+    let latestDay = calendar.startOfDay(for: latest.date)
+    let lower = calendar.date(byAdding: .day, value: -30, to: latestDay) ?? latest.date
+    var baseline: [Double] = [], cursor = index - 1, seen = Set<Date>()
+    while cursor >= 0 && values[cursor].date >= lower {
+      let point = values[cursor], day = calendar.startOfDay(for: point.date)
+      if day < latestDay, point.value.isFinite, abs(point.value) <= 1e12, seen.insert(day).inserted { baseline.append(point.value) }
+      cursor -= 1
+    }
+    let mean = baseline.isEmpty ? 0 : baseline.reduce(0, +) / Double(baseline.count)
+    let variance = baseline.isEmpty ? 0 : baseline.reduce(0) { $0 + pow($1 - mean, 2) } / Double(baseline.count)
+    let cv = baseline.count >= 7 && abs(mean) > 0 ? sqrt(variance) / abs(mean) * 100 : nil
+    let delta = baseline.count >= 7 && mean != 0 ? (latest.value / mean - 1) * 100 : nil
+    return AnalyticsSignal(metric: metric, date: latest.date, value: latest.value,
+      deltaPercent: delta.flatMap { $0.isFinite ? $0 : nil }, observations: baseline.count,
+      variationPercent: cv.flatMap { $0.isFinite ? $0 : nil }, baseline: baseline.count >= 7 ? mean : nil)
+  }
 }
+
 struct TodayProjection: Sendable {
   let insights: InsightsSummary
   let overview: WidgetHealthSummary
@@ -386,5 +437,17 @@ actor TodayProjectionWorker {
     try Task.checkCancellation()
     return TodayProjection(insights: insights, overview: WidgetHealthSummary.make(days: request.days, workouts: request.workouts,
       annotations: request.annotations, analysis: insights.recoveryAnalysis, now: now), guidance: TrainingGuidance.suggestions(workouts: request.workouts, now: now), signals: AnalyticsSignalProjection.make(series: analytics.readings, now: now))
+  }
+}
+
+enum HomeSavedProjection {
+  static func series(_ summary: WidgetHealthSummary) -> [AnalyticsMetric: [AnalyticsReading]] {
+    var result: [AnalyticsMetric: [AnalyticsReading]] = [:]
+    for trend in summary.signalTrends {
+      let metric = trend.signal == .training ? AnalyticsMetric.trainingMinutes : AnalyticsMetric(rawValue: trend.signal.rawValue)
+      guard let metric else { continue }
+      result[metric] = trend.points.filter { $0.value.isFinite && abs($0.value) <= 1e12 }.sorted { $0.date < $1.date }.map { .init(date: $0.date, value: $0.value) }
+    }
+    return result
   }
 }

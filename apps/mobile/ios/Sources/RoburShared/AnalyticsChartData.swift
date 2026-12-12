@@ -31,7 +31,7 @@ extension TrainingAnalysisWorker {
   /// Prepare geometry only when inputs/settings change, never while scrubbing.
   func charts(series: [AnalyticsMetric: [AnalyticsReading]], history: [RecoveryHistoryPoint],
               metrics: [AnalyticsMetric], scale: AnalyticsScale, start: Date, grain: Calendar.Component?,
-              fitness: Bool, x: AnalyticsMetric, y: AnalyticsMetric, lag: Int,
+              fitness: Bool, x: AnalyticsMetric, y: AnalyticsMetric, lag: Int, includeReports: Bool = true,
               calendar: Calendar = .current) throws -> AnalyticsChartData {
     try Task.checkCancellation()
     var result = AnalyticsChartData()
@@ -54,7 +54,7 @@ extension TrainingAnalysisWorker {
       var segment = 0, previous: Date?
       let maxGap = plottedGrain == .month ? 40 : plottedGrain == .weekOfYear ? 9 : 2
       let strideSize = max(1, Int(ceil(Double(grouped.count) / 240)))
-      for (index, point) in grouped.enumerated() {
+      for (index, point) in grouped.enumerated() where point.value.isFinite && abs(point.value) <= 1e12 {
         try Task.checkCancellation()
         if let previous, (calendar.dateComponents([.day], from: previous, to: point.date).day ?? 0) > maxGap { segment += 1 }
         if index % strideSize == 0 || index == grouped.count - 1 {
@@ -63,6 +63,7 @@ extension TrainingAnalysisWorker {
         previous = point.date
       }
     }
+    guard includeReports else { return result }
     let eligible = history.filter { $0.date >= firstDay && (fitness ? $0.fitness : $0.recovery) != nil }
     let scoreGrain: Calendar.Component? = eligible.count > 1800 ? .month : plottedGrain
     let buckets = Dictionary(grouping: eligible) { point in scoreGrain.flatMap { calendar.dateInterval(of: $0, for: point.date)?.start } ?? point.date }

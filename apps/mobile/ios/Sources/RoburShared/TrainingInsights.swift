@@ -78,7 +78,7 @@ enum TrainingInsights {
     let previous = validDays.filter { $0.date >= since(13) && $0.date < since(6) }
     var seenSessions: Set<String> = []
     let sessions = workouts.filter { $0.start <= now && $0.end <= now && $0.end >= $0.start &&
-      $0.minutes.isFinite && $0.minutes > 0 && seenSessions.insert($0.id).inserted }
+      $0.minutes.isFinite && $0.minutes > 0 && $0.minutes <= 525600 && seenSessions.insert($0.id).inserted }
     let loaded = sessions.compactMap { workout -> (WorkoutRecord, Double)? in
       guard let load = sessionLoad(for: workout, annotation: annotations[workout.id], maxHR: maxHR) else { return nil }
       return (workout, load)
@@ -187,7 +187,7 @@ enum TrainingInsights {
   /// Apple Fitness effort is authoritative. HR-based intensity is explicitly an estimate;
   /// manual ratings are used only when neither Health source supplies an effort measure.
   static func sessionLoad(for workout: WorkoutRecord, annotation: WorkoutAnnotation? = nil, maxHR: Double) -> Double? {
-    guard workout.minutes.isFinite, workout.minutes > 0 else { return nil }
+    guard workout.minutes.isFinite, workout.minutes > 0, workout.minutes <= 525600 else { return nil }
     if let effort = workout.appleEffort, effort.isFinite, (1...10).contains(effort) { return workout.minutes * effort }
     if let heart = positive(workout.averageHeartRate), maxHR.isFinite, maxHR > 0 {
       return workout.minutes * max(1, min(10, heart / maxHR * 10))

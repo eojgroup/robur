@@ -69,7 +69,7 @@ enum RecoveryInsights {
     for day in safeDays { byDay[calendar.startOfDay(for: day.date)] = day }
     let ordered = byDay.values.sorted { $0.date < $1.date }
     var seen: Set<String> = []
-    let sessions = workouts.filter { $0.start <= now && $0.end <= now && $0.minutes.isFinite && $0.minutes > 0 &&
+    let sessions = workouts.filter { $0.start <= now && $0.end <= now && $0.minutes.isFinite && $0.minutes > 0 && $0.minutes <= 525600 &&
       $0.start.timeIntervalSince1970.isFinite && $0.end >= $0.start && seen.insert($0.id).inserted }.sorted { $0.start < $1.start }
     let first = min(ordered.first.map { calendar.startOfDay(for: $0.date) } ?? today,
                     sessions.first.map { calendar.startOfDay(for: $0.start) } ?? today)

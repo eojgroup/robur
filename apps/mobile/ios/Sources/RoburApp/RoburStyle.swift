@@ -85,7 +85,7 @@ struct RoburRootView: View {
   }
   private var tabs: some View {
     TabView(selection: $selectedTab) {
-      TodayOverviewView().tabItem { Label("Analyze", systemImage: "chart.xyaxis.line") }.tag(0)
+      TodayOverviewView().tabItem { Label("Overview", systemImage: "chart.xyaxis.line") }.tag(0)
       NavigationStack { NutritionView() }.tabItem { Label("Nutrition", systemImage: "fork.knife") }.tag(4)
       TrainingPlannerView().tabItem { Label("Train", systemImage: "calendar") }.tag(2)
       NavigationStack { HealthSyncSettingsView() }.tabItem { Label("Account", systemImage: "person.crop.circle") }.tag(3)
@@ -142,7 +142,13 @@ struct RoburRootView: View {
     .task(id: overviewRequest) { await updateOverviewProjection() }
   }
   private func updateOverviewProjection() async {
+    let monitor = HomeRecoveryMonitor.shared
+    guard !monitor.paused else { return }
+    do { try await Task.sleep(for: .milliseconds(150)); try Task.checkCancellation() } catch { return }
     let request = overviewRequest
+    guard !request.days.isEmpty || !request.workouts.isEmpty else { return }
+    let ticket = monitor.begin("overview and widget analysis")
+    defer { monitor.finish(ticket) }
     guard let summary = try? await TrainingAnalysisWorker.shared.make(request), !Task.isCancelled else { return }
     // An empty launch state must not erase the last useful widget projection.
     guard !request.days.isEmpty || !request.workouts.isEmpty else { return }
@@ -176,6 +182,7 @@ struct RoburRootView: View {
     }
     .onChange(of: scenePhase) { _, phase in
       WorkoutMotionSuggestions.shared.setForeground(phase == .active)
+      if phase == .background { HomeRecoveryMonitor.shared.background() }
       if phase == .active { journal.synchronizeReviews() }
       if phase == .active && (healthKit.lastUpdated.map { Date().timeIntervalSince($0) > 60 } ?? true) {
         Task { await healthKit.refreshTodaySnapshot() }

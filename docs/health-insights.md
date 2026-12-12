@@ -74,3 +74,27 @@ review new Health access, refresh and inspect error/empty diagnostics. On an
 actual iPad, install the same TestFlight product and test portrait, landscape,
 Split View, light/dark mode and large text. Configure training targets and verify
 zero-session gaps against the original workout activity types in Fitness.
+
+## Home stability and trend context (2.3.1)
+
+The home workspace compares selected readings with their own preceding 30 calendar
+days (at least seven observed dates). Cards show raw units, an absolute difference,
+a small recent history and the observation date. Date inspection uses binary lookup
+and a one-month baseline slice rather than scanning all history on every drag.
+The default timeline shows percentage change from each metric's personal baseline;
+zero is the baseline. Range scaling remains available when a baseline is incomplete.
+
+Home renders a bounded Canvas (at most 1,500 finite points), retaining series gaps.
+It does not build a Swift Charts mark tree or prepare unused relationship/report
+arrays. Cached widget summaries supply a small first overview while live analysis
+loads. An interrupted foreground home calculation pauses automatic processing on
+the next launch; the user can resume explicitly. No Health values or credentials
+are included in the stage diagnostics.
+
+Routine workout queries include the visible scope plus a two-year load warm-up,
+and merge older cached summaries. Full history is fetched only for All history.
+Effort relationship queries use that same date scope. Current scores still use
+retained older records when available. Nonfinite numeric summary readings and
+impossible workout durations are excluded before integer conversions/rendering.
+These are stability controls, not clinical validity thresholds. Crash feedback
+from the affected device is still needed to identify a specific crash signature.

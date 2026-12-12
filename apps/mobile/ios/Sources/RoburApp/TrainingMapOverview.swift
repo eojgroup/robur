@@ -25,6 +25,7 @@ struct TrainingMapOverview: View {
   var embedded = false
   var onSelectDate: ((Date) -> Void)?
   private let isPreview: Bool
+  private let injectedTracks: [String: WorkoutRouteTrack]
   @Environment(\.colorScheme) private var colorScheme
   @State private var days = 30
   @State private var activity: WorkoutActivity?
@@ -43,6 +44,7 @@ struct TrainingMapOverview: View {
     self.embedded = embedded
     self.onSelectDate = onSelectDate
     self.isPreview = !previewTracks.isEmpty
+    self.injectedTracks = previewTracks
     _routes = State(initialValue: workouts.compactMap { workout in previewTracks[workout.id].map { MappedTraining(workout: workout, track: $0) } })
   }
   private var scopedWorkouts: [WorkoutRecord] { TrainingMapSelection.scoped(workouts, days: embedded ? nil : days) }
@@ -54,7 +56,10 @@ struct TrainingMapOverview: View {
   var body: some View {
     layout.padding(embedded ? 4 : 12).background(RoburStyle.background).foregroundStyle(RoburStyle.ink).tint(RoburStyle.orange)
       .onChange(of: days) { _, _ in routes = []; examined = 0; unreadable = 0; status = "Load routes for the selected period."; activity = nil; selectedID = nil }
-      .task(id: candidates.map(\.id).joined(separator: ",")) { if embedded && !isPreview && !candidates.isEmpty { startLoading(force: false) } }
+      .task(id: candidates.map(\.id).joined(separator: ",")) {
+        if isPreview { routes = candidates.compactMap { workout in injectedTracks[workout.id].map { MappedTraining(workout: workout, track: $0) } } }
+        else if embedded && !candidates.isEmpty { startLoading(force: false) }
+      }
       .onChange(of: activity) { _, _ in selectedID = nil; camera = .automatic }
       .onDisappear { task?.cancel() }
       .sheet(item: $detail) { workout in NavigationStack { WorkoutDetailView(workout: workout) } }

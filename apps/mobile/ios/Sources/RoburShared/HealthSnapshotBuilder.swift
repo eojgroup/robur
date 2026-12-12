@@ -26,6 +26,11 @@ struct HealthMetrics: Hashable {
 
 enum HealthSnapshotBuilder {
   static func makeSnapshot(from metrics: HealthMetrics) -> FitnessSnapshot {
+    let metrics = HealthMetrics(sleepMinutes: metrics.sleepMinutes.flatMap { $0 >= 0 ? $0 : nil },
+      restingHeartRateBpm: HealthNumericSafety.reading(metrics.restingHeartRateBpm),
+      heartRateVariabilityMs: HealthNumericSafety.reading(metrics.heartRateVariabilityMs),
+      runningKm: HealthNumericSafety.reading(metrics.runningKm), cyclingKm: HealthNumericSafety.reading(metrics.cyclingKm),
+      strengthSessions: max(0, metrics.strengthSessions), trainingMinutes: max(0, metrics.trainingMinutes), workoutCount: max(0, metrics.workoutCount))
     guard metrics.hasData else {
       return RoburData.noHealthData
     }
@@ -154,5 +159,13 @@ enum HealthSnapshotBuilder {
       zone: 2,
       rationale: "Your available Health data supports a moderate, easy aerobic session today."
     )
+  }
+}
+
+/// A mathematical safety bound, not a medical reference range.
+enum HealthNumericSafety {
+  static func reading(_ value: Double?) -> Double? {
+    guard let value, value.isFinite, value >= 0, value <= 1e12 else { return nil }
+    return value
   }
 }

@@ -50,6 +50,20 @@ enum HealthHistoryReadings {
     return result.values.sorted { $0.date < $1.date }
   }
 
+  static func workoutQueryStart(range: HistoryRange, earliest: Date, healthStart: Date, now: Date, calendar: Calendar = .current) -> Date {
+    if range == .all { return earliest }
+    let warmup = calendar.date(byAdding: .day, value: -730, to: now) ?? healthStart
+    return max(earliest, min(healthStart, warmup))
+  }
+  static func mergingWorkouts(imported: [WorkoutRecord], previous: [WorkoutRecord], since start: Date, fullHistory: Bool) -> [WorkoutRecord] {
+    var records: [String: WorkoutRecord] = [:]
+    if !fullHistory { for record in previous where record.start < start && record.minutes.isFinite && record.minutes > 0 && record.minutes <= 525600 { records[record.id.uppercased()] = record } }
+    for record in imported where record.minutes.isFinite && record.minutes > 0 && record.minutes <= 525600 {
+      records[record.id.uppercased()] = record
+    }
+    return records.values.sorted { $0.start > $1.start }
+  }
+
   /// Reconstructs every supported summary metric without retaining raw Health samples.
   static func make(days: [DailyHealthMetrics]) -> [FitnessReading] {
     let uniqueDays = Dictionary(days.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest })

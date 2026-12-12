@@ -80,9 +80,9 @@ final class HealthKitClient: ObservableObject {
     self.defaults = defaults
     authorizationRequested = defaults.bool(forKey: Self.authorizationRequestKey)
     #if os(iOS)
-    healthRecoveryRequired = defaults.bool(forKey: "RoburHealthImportInProgress")
+    healthRecoveryRequired = defaults.bool(forKey: "RoburHealthImportInProgress") || defaults.bool(forKey: "RoburHomeWorkInProgress")
     if healthRecoveryRequired {
-      let previous = defaults.string(forKey: "RoburHealthImportStage") ?? "Health loading"
+      let previous = defaults.bool(forKey: "RoburHomeWorkInProgress") ? (defaults.string(forKey: "RoburHomeLastStage") ?? "home analysis") : (defaults.string(forKey: "RoburHealthImportStage") ?? "Health loading")
       defaults.set(previous, forKey: "RoburHealthPreviousImportStage")
       lastError = "The previous Health refresh was interrupted at \(previous). Saved data stays available. Retry when ready."
     }
@@ -201,7 +201,7 @@ final class HealthKitClient: ObservableObject {
   var healthDiagnosticSummary: String {
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-    return "Robur \(version) (\(build))\nOS: \(ProcessInfo.processInfo.operatingSystemVersionString)\nPrevious interrupted stage: \(defaults.string(forKey: "RoburHealthPreviousImportStage") ?? "none")\nLast loading stage: \(defaults.string(forKey: "RoburHealthImportStage") ?? "none")\nNo Health records or account credentials are included."
+    return "Robur \(version) (\(build))\nOS: \(ProcessInfo.processInfo.operatingSystemVersionString)\nHome stage: \(defaults.string(forKey: "RoburHomeLastStage") ?? "none")\nPrevious interrupted stage: \(defaults.string(forKey: "RoburHealthPreviousImportStage") ?? "none")\nLast loading stage: \(defaults.string(forKey: "RoburHealthImportStage") ?? "none")\nNo Health records or account credentials are included."
   }
 
   private nonisolated static func queryDeadline(_ query: HKQuery, store: HKHealthStore,
@@ -329,7 +329,7 @@ final class HealthKitClient: ObservableObject {
         }
 
         let quantity = (samples?.first as? HKQuantitySample)?.quantity
-        continuation.resume(returning: quantity?.doubleValue(for: unit))
+        continuation.resume(returning: HealthNumericSafety.reading(quantity?.doubleValue(for: unit)))
       }
       healthStore.execute(query)
       Self.queryDeadline(query, store: healthStore, gate: completion) {
@@ -364,7 +364,7 @@ final class HealthKitClient: ObservableObject {
           return
         }
 
-        continuation.resume(returning: result?.sumQuantity()?.doubleValue(for: unit))
+        continuation.resume(returning: HealthNumericSafety.reading(result?.sumQuantity()?.doubleValue(for: unit)))
       }
       healthStore.execute(query)
       Self.queryDeadline(query, store: healthStore, gate: completion) {
@@ -435,7 +435,7 @@ final class HealthKitClient: ObservableObject {
       let query = HKSampleQuery(
         sampleType: HKObjectType.workoutType(),
         predicate: predicate,
-        limit: HKObjectQueryNoLimit,
+        limit: 10000,
         sortDescriptors: sortDescriptors
       ) { @Sendable _, samples, error in
         guard completion.claim() else { return }
@@ -444,7 +444,11 @@ final class HealthKitClient: ObservableObject {
           return
         }
 
-        let workouts = (samples ?? []).compactMap { $0 as? HKWorkout }
+        guard (samples?.count ?? 0) < 10000 else {
+          continuation.resume(throwing: NSError(domain: "Robur.Health", code: 2, userInfo: [NSLocalizedDescriptionKey: "Weekly workout data exceeds the summary limit. Saved history remains available."]))
+          return
+        }
+        let workouts = (samples ?? []).compactMap { $0 as? HKWorkout }.filter { $0.duration.isFinite && $0.duration > 0 && $0.duration <= 31536000 }
         let runningWorkouts = workouts.filter { $0.workoutActivityType == .running }
         let cyclingWorkouts = workouts.filter { $0.workoutActivityType == .cycling }
         let strengthSessions = workouts.filter {
@@ -560,8 +564,9 @@ extension HealthKitClient {
     // Keep training impulses independent of the displayed chart range: resetting
     // a 42-day EWMA when the range changes would also change today's recovery.
     let workoutStart = await earliestHistorySample(type: HKObjectType.workoutType(), now: now) ?? healthStart
+    let workoutReadStart = HealthHistoryReadings.workoutQueryStart(range: range, earliest: workoutStart, healthStart: healthStart, now: now)
     do {
-      async let workoutSamples = historySamples(type: HKObjectType.workoutType(), start: workoutStart, end: now)
+      async let workoutSamples = historySamples(type: HKObjectType.workoutType(), start: workoutReadStart, end: now)
       async let referenceResult = readFitnessReference(now: now)
       async let healthHistory = readDailyHealth(from: healthStart, to: now)
       async let userProfile = readProfile(now: now)
@@ -592,7 +597,7 @@ extension HealthKitClient {
       analyticsHistoryStart = workoutStart
       fitnessReference = reference
       let previous = Dictionary(localAnalyticsWorkouts.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-      localAnalyticsWorkouts = imported.map { workout in
+      let summaries = imported.map { workout in
         let heartType = HKQuantityType.quantityType(forIdentifier: .heartRate)!
         let energyType = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned)!
         let info = Self.workoutPresentation(workout.workoutActivityType)
@@ -606,6 +611,8 @@ extension HealthKitClient {
           effortSource: previous[workout.uuid.uuidString]?.effortSource,
           activityType: Self.workoutActivity(workout.workoutActivityType))
       }
+      localAnalyticsWorkouts = HealthHistoryReadings.mergingWorkouts(imported: summaries, previous: localAnalyticsWorkouts,
+        since: workoutReadStart, fullHistory: range == .all)
       workouts = localAnalyticsWorkouts.filter { $0.start >= visibleStart }
       updateEffortStatus()
       fitnessReadings = HealthHistoryReadings.make(days: days).filter { $0.date >= Calendar.current.startOfDay(for: visibleStart) }
@@ -618,11 +625,12 @@ extension HealthKitClient {
       WidgetCenter.shared.reloadAllTimelines()
       // Optional effort must not block publication or persistence of the basic history.
       importStage("workout effort")
-      let effort = await readWorkoutEffort()
+      let effort = await readWorkoutEffort(from: workoutReadStart, to: now)
       guard historyRequest == request else { return }
       effortCandidates = effort.candidates; effortImportError = effort.error
       if effort.error == nil {
         localAnalyticsWorkouts = localAnalyticsWorkouts.map { record in
+          guard record.start >= workoutReadStart else { return record }
           var updated = record
           updated.appleEffort = effort.values[record.id]?.score
           updated.effortSource = effort.values[record.id]?.source
@@ -711,7 +719,7 @@ extension HealthKitClient {
 
   /// Import all scopes, including the workout's default activity. Older versions
   /// discarded non-nil activities, which silently omitted real Fitness ratings.
-  private func readWorkoutEffort() async -> EffortImportResult {
+  private func readWorkoutEffort(from start: Date, to end: Date) async -> EffortImportResult {
     guard #available(iOS 18.0, *) else {
       return EffortImportResult(error: "Apple Fitness effort requires iOS 18 or later.")
     }
@@ -719,7 +727,7 @@ extension HealthKitClient {
       let healthStore = store
       let relationships: [HKWorkoutEffortRelationship] = try await withCheckedThrowingContinuation { continuation in
         let completion = HealthQueryCompletionGate()
-        let query = HKWorkoutEffortRelationshipQuery(predicate: nil, anchor: nil, options: .mostRelevant) { @Sendable query, relationships, _, error in
+        let query = HKWorkoutEffortRelationshipQuery(predicate: HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate), anchor: nil, options: .mostRelevant) { @Sendable query, relationships, _, error in
           guard completion.claim() else { return }
           // This is a long-running query. Stop before resuming the snapshot so a
           // later Health edit cannot resume the checked continuation a second time.
